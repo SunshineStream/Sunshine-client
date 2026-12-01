@@ -14,13 +14,7 @@ set(OPENSSL_INSTALL_DIR "${OPENSSL_BUILD_ROOT}/install")
 
 set(SUNSHINE_OPENSSL_MODE "BUNDLED")
 
-if(SUNSHINE_BUILD_KIND STREQUAL "XBOX")
-    set(SUNSHINE_OPENSSL_PLATFORM "XBOX")
-else()
-    set(SUNSHINE_OPENSSL_PLATFORM "HOST")
-endif()
-string(TOLOWER "${SUNSHINE_OPENSSL_PLATFORM}" SUNSHINE_OPENSSL_PLATFORM_LOWER)
-set(SUNSHINE_OPENSSL_EXTERNAL_TARGET "openssl_external_${SUNSHINE_OPENSSL_PLATFORM_LOWER}")
+set(SUNSHINE_OPENSSL_EXTERNAL_TARGET openssl_external_host)
 
 set(SUNSHINE_OPENSSL_PROVIDER "BUNDLED")
 
@@ -101,185 +95,119 @@ if(SUNSHINE_OPENSSL_WINDOWS_HOST)
     list(APPEND OPENSSL_MAKE_ARGS -j4)
 endif()
 
-if(SUNSHINE_OPENSSL_PLATFORM STREQUAL "XBOX")
-    find_program(OPENSSL_MAKE_EXECUTABLE NAMES make REQUIRED)
-
-    if(SUNSHINE_OPENSSL_WINDOWS_HOST)
-        # Give each build step the same tools the XBDK toolchain selected during configure.
-        list(APPEND OPENSSL_ENV
-                --modify "PATH=path_list_prepend:${XBDK_MSYS2_ROOT}/usr/bin"
-                --modify "PATH=path_list_prepend:${XBDK_MSYS2_ROOT}/ucrt64/bin")
+if(SUNSHINE_OPENSSL_WINDOWS_HOST)
+    set(_openssl_msystem -ucrt64)
+    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _openssl_processor)
+    if(_openssl_processor MATCHES "^(arm64|aarch64)$")
+        set(OPENSSL_CONFIGURE_TARGET mingwarm64)
+        set(_openssl_msystem -clangarm64)
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        # OpenSSL calls its x64 GNU Windows recipe mingw64. _openssl_msystem selects UCRT64.
+        set(OPENSSL_CONFIGURE_TARGET mingw64)
+    else()
+        set(OPENSSL_CONFIGURE_TARGET mingw)
     endif()
 
-    set(OPENSSL_CONFIGURE_TARGET linux-x86)
-    list(APPEND OPENSSL_CONFIGURE_OPTIONS
-            no-sock
-            no-dgram
-            no-posix-io
-            no-autoload-config
-            no-makedepend
-            no-secure-memory
-            no-thread-pool
-            --with-rand-seed=getrandom)
+    sunshine_get_windows_msys2_shell(OPENSSL_MSYS2_SHELL)
 
-    set(OPENSSL_CPPFLAGS_LIST
-            -UWIN32
-            -U_WIN32
-            -DNO_SYSLOG
-            -DOPENSSL_NO_SYSLOG
-            # OpenSSL's poll backend otherwise defaults to select even with no-sock.
-            -DRIO_POLL_METHOD=RIO_POLL_METHOD_NONE
-            -Dstrcasecmp=_stricmp
-            -Dstrncasecmp=_strnicmp
-            -D_exit=_Exit
-            -include
-            "${CMAKE_SOURCE_DIR}/src/_nxdk_compat/openssl_compat.h"
-            "-I${CMAKE_SOURCE_DIR}/src/_nxdk_compat/include"
-            "-I${NXDK_DIR}/lib"
-            "-I${NXDK_DIR}/lib/xboxrt/libc_extensions"
-            "-I${NXDK_DIR}/lib/pdclib/include"
-            "-I${NXDK_DIR}/lib/pdclib/platform/xbox/include"
-            "-I${NXDK_DIR}/lib/winapi"
-            "-I${NXDK_DIR}/lib/xboxrt/vcruntime"
-            "-I${SUNSHINE_XBOX_LWIP_INCLUDE_DIR}"
-            "-I${SUNSHINE_XBOX_LWIP_POSIX_DIR}"
-    )
-    list(JOIN OPENSSL_CPPFLAGS_LIST " " OPENSSL_CPPFLAGS)
+    _sunshine_to_msys_path(_openssl_source_dir_msys "${OPENSSL_SOURCE_DIR}")
+    _sunshine_to_msys_path(_openssl_build_dir_msys "${OPENSSL_BUILD_DIR}")
+    _sunshine_to_msys_path(_openssl_install_dir_msys "${OPENSSL_INSTALL_DIR}")
+    _sunshine_to_msys_path(_perl_executable_msys "${PERL_EXECUTABLE}")
+    get_filename_component(_openssl_c_compiler_name "${CMAKE_C_COMPILER}" NAME)
+    get_filename_component(_openssl_cxx_compiler_name "${CMAKE_CXX_COMPILER}" NAME)
+    set(_openssl_tool_assignments
+            "MAKEFLAGS="
+            "MFLAGS="
+            "GNUMAKEFLAGS="
+            "MAKELEVEL="
+            "CC=${_openssl_c_compiler_name}"
+            "CXX=${_openssl_cxx_compiler_name}"
+            "CFLAGS=-DNOCRYPT"
+            "CPPFLAGS=-DWIN32_LEAN_AND_MEAN")
+    if(DEFINED CMAKE_AR AND NOT CMAKE_AR STREQUAL "")
+        get_filename_component(_openssl_ar_name "${CMAKE_AR}" NAME)
+        list(APPEND _openssl_tool_assignments "AR=${_openssl_ar_name}")
+    endif()
+    if(DEFINED CMAKE_RANLIB AND NOT CMAKE_RANLIB STREQUAL "")
+        get_filename_component(_openssl_ranlib_name "${CMAKE_RANLIB}" NAME)
+        list(APPEND _openssl_tool_assignments "RANLIB=${_openssl_ranlib_name}")
+    endif()
+    list(JOIN _openssl_tool_assignments " " _openssl_tool_prefix)
+    _sunshine_join_shell_command(_openssl_configure_command
+            "${_perl_executable_msys}"
+            "${_openssl_source_dir_msys}/Configure"
+            "${OPENSSL_CONFIGURE_TARGET}"
+            ${OPENSSL_CONFIGURE_OPTIONS}
+            "--prefix=${_openssl_install_dir_msys}"
+            "--openssldir=${_openssl_install_dir_msys}/ssl")
+    _sunshine_shell_quote(_openssl_build_dir_msys_quoted "${_openssl_build_dir_msys}")
+    string(CONCAT _openssl_configure_script
+            "cd ${_openssl_build_dir_msys_quoted} && "
+            "${_openssl_tool_prefix} exec ${_openssl_configure_command}")
+    string(CONCAT _openssl_build_script
+            "cd ${_openssl_build_dir_msys_quoted} && "
+            "${_openssl_tool_prefix} exec make ${OPENSSL_MAKE_ARGS} build_libs")
+    set(OPENSSL_CONFIGURE_COMMAND
+            "${OPENSSL_MSYS2_SHELL}"
+            -defterm -here -no-start "${_openssl_msystem}"
+            -c "${_openssl_configure_script}")
+    set(OPENSSL_BUILD_COMMAND
+            "${OPENSSL_MSYS2_SHELL}"
+            -defterm -here -no-start "${_openssl_msystem}"
+            -c "${_openssl_build_script}")
+    set(OPENSSL_INSTALL_COMMAND
+            "${OPENSSL_MSYS2_SHELL}"
+            -defterm -here -no-start "${_openssl_msystem}"
+            -c "cd ${_openssl_build_dir_msys_quoted} && ${_openssl_tool_prefix} exec make -j1 install_dev")
+elseif(APPLE)
+    find_program(OPENSSL_MAKE_EXECUTABLE NAMES gmake make REQUIRED)
 
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+        set(OPENSSL_CONFIGURE_TARGET darwin64-arm64-cc)
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+        set(OPENSSL_CONFIGURE_TARGET darwin64-x86_64-cc)
+    else()
+        message(FATAL_ERROR
+                "Unsupported macOS processor '${CMAKE_SYSTEM_PROCESSOR}' for bundled OpenSSL. "
+                "Use SUNSHINE_OPENSSL_MODE=SYSTEM or add a Configure target mapping.")
+    endif()
+elseif(UNIX)
+    find_program(OPENSSL_MAKE_EXECUTABLE NAMES gmake make REQUIRED)
+
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(OPENSSL_CONFIGURE_TARGET linux-generic64)
+    else()
+        set(OPENSSL_CONFIGURE_TARGET linux-generic32)
+    endif()
+else()
+    message(FATAL_ERROR
+            "Unsupported host platform for bundled OpenSSL. "
+            "Use SUNSHINE_OPENSSL_MODE=SYSTEM or add a Configure target mapping.")
+endif()
+
+if(NOT SUNSHINE_OPENSSL_WINDOWS_HOST)
     list(APPEND OPENSSL_ENV
-            "NXDK_DIR=${NXDK_DIR}"
-            "CC=${NXDK_DIR}/bin/nxdk-cc"
-            "CXX=${NXDK_DIR}/bin/nxdk-cxx"
-            "AR=llvm-ar"
-            "RANLIB=llvm-ranlib"
-            "CPPFLAGS=${OPENSSL_CPPFLAGS}")
+            "CC=${CMAKE_C_COMPILER}"
+            "CXX=${CMAKE_CXX_COMPILER}")
+
+    if(DEFINED CMAKE_AR AND NOT CMAKE_AR STREQUAL "")
+        list(APPEND OPENSSL_ENV "AR=${CMAKE_AR}")
+    endif()
+    if(DEFINED CMAKE_RANLIB AND NOT CMAKE_RANLIB STREQUAL "")
+        list(APPEND OPENSSL_ENV "RANLIB=${CMAKE_RANLIB}")
+    endif()
 
     set(OPENSSL_BUILD_COMMAND
             ${OPENSSL_ENV}
             ${OPENSSL_MAKE_EXECUTABLE}
             ${OPENSSL_MAKE_ARGS}
-            "LIBS=libcrypto.a libssl.a"
             build_libs)
     set(OPENSSL_INSTALL_COMMAND
             ${OPENSSL_ENV}
             ${OPENSSL_MAKE_EXECUTABLE}
-            "LIBS=libcrypto.a libssl.a"
+            ${OPENSSL_MAKE_ARGS}
             install_dev)
-else()
-    if(SUNSHINE_OPENSSL_WINDOWS_HOST)
-        set(_openssl_msystem -ucrt64)
-        string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _openssl_processor)
-        if(_openssl_processor MATCHES "^(arm64|aarch64)$")
-            set(OPENSSL_CONFIGURE_TARGET mingwarm64)
-            set(_openssl_msystem -clangarm64)
-        elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
-            # OpenSSL calls its x64 GNU Windows recipe mingw64. _openssl_msystem selects UCRT64.
-            set(OPENSSL_CONFIGURE_TARGET mingw64)
-        else()
-            set(OPENSSL_CONFIGURE_TARGET mingw)
-        endif()
-
-        sunshine_get_windows_msys2_shell(OPENSSL_MSYS2_SHELL)
-
-        _sunshine_to_msys_path(_openssl_source_dir_msys "${OPENSSL_SOURCE_DIR}")
-        _sunshine_to_msys_path(_openssl_build_dir_msys "${OPENSSL_BUILD_DIR}")
-        _sunshine_to_msys_path(_openssl_install_dir_msys "${OPENSSL_INSTALL_DIR}")
-        _sunshine_to_msys_path(_perl_executable_msys "${PERL_EXECUTABLE}")
-        get_filename_component(_openssl_c_compiler_name "${CMAKE_C_COMPILER}" NAME)
-        get_filename_component(_openssl_cxx_compiler_name "${CMAKE_CXX_COMPILER}" NAME)
-        set(_openssl_tool_assignments
-                "MAKEFLAGS="
-                "MFLAGS="
-                "GNUMAKEFLAGS="
-                "MAKELEVEL="
-                "CC=${_openssl_c_compiler_name}"
-                "CXX=${_openssl_cxx_compiler_name}"
-                "CFLAGS=-DNOCRYPT"
-                "CPPFLAGS=-DWIN32_LEAN_AND_MEAN")
-        if(DEFINED CMAKE_AR AND NOT CMAKE_AR STREQUAL "")
-            get_filename_component(_openssl_ar_name "${CMAKE_AR}" NAME)
-            list(APPEND _openssl_tool_assignments "AR=${_openssl_ar_name}")
-        endif()
-        if(DEFINED CMAKE_RANLIB AND NOT CMAKE_RANLIB STREQUAL "")
-            get_filename_component(_openssl_ranlib_name "${CMAKE_RANLIB}" NAME)
-            list(APPEND _openssl_tool_assignments "RANLIB=${_openssl_ranlib_name}")
-        endif()
-        list(JOIN _openssl_tool_assignments " " _openssl_tool_prefix)
-        _sunshine_join_shell_command(_openssl_configure_command
-                "${_perl_executable_msys}"
-                "${_openssl_source_dir_msys}/Configure"
-                "${OPENSSL_CONFIGURE_TARGET}"
-                ${OPENSSL_CONFIGURE_OPTIONS}
-                "--prefix=${_openssl_install_dir_msys}"
-                "--openssldir=${_openssl_install_dir_msys}/ssl")
-        _sunshine_shell_quote(_openssl_build_dir_msys_quoted "${_openssl_build_dir_msys}")
-        string(CONCAT _openssl_configure_script
-                "cd ${_openssl_build_dir_msys_quoted} && "
-                "${_openssl_tool_prefix} exec ${_openssl_configure_command}")
-        string(CONCAT _openssl_build_script
-                "cd ${_openssl_build_dir_msys_quoted} && "
-                "${_openssl_tool_prefix} exec make ${OPENSSL_MAKE_ARGS} build_libs")
-        set(OPENSSL_CONFIGURE_COMMAND
-                "${OPENSSL_MSYS2_SHELL}"
-                -defterm -here -no-start "${_openssl_msystem}"
-                -c "${_openssl_configure_script}")
-        set(OPENSSL_BUILD_COMMAND
-                "${OPENSSL_MSYS2_SHELL}"
-                -defterm -here -no-start "${_openssl_msystem}"
-                -c "${_openssl_build_script}")
-        set(OPENSSL_INSTALL_COMMAND
-                "${OPENSSL_MSYS2_SHELL}"
-                -defterm -here -no-start "${_openssl_msystem}"
-                -c "cd ${_openssl_build_dir_msys_quoted} && ${_openssl_tool_prefix} exec make -j1 install_dev")
-    elseif(APPLE)
-        find_program(OPENSSL_MAKE_EXECUTABLE NAMES gmake make REQUIRED)
-
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
-            set(OPENSSL_CONFIGURE_TARGET darwin64-arm64-cc)
-        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
-            set(OPENSSL_CONFIGURE_TARGET darwin64-x86_64-cc)
-        else()
-            message(FATAL_ERROR
-                    "Unsupported macOS processor '${CMAKE_SYSTEM_PROCESSOR}' for bundled OpenSSL. "
-                    "Use SUNSHINE_OPENSSL_MODE=SYSTEM or add a Configure target mapping.")
-        endif()
-    elseif(UNIX)
-        find_program(OPENSSL_MAKE_EXECUTABLE NAMES gmake make REQUIRED)
-
-        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-            set(OPENSSL_CONFIGURE_TARGET linux-generic64)
-        else()
-            set(OPENSSL_CONFIGURE_TARGET linux-generic32)
-        endif()
-    else()
-        message(FATAL_ERROR
-                "Unsupported host platform for bundled OpenSSL. "
-                "Use SUNSHINE_OPENSSL_MODE=SYSTEM or add a Configure target mapping.")
-    endif()
-
-    if(NOT SUNSHINE_OPENSSL_WINDOWS_HOST)
-        list(APPEND OPENSSL_ENV
-                "CC=${CMAKE_C_COMPILER}"
-                "CXX=${CMAKE_CXX_COMPILER}")
-
-        if(DEFINED CMAKE_AR AND NOT CMAKE_AR STREQUAL "")
-            list(APPEND OPENSSL_ENV "AR=${CMAKE_AR}")
-        endif()
-        if(DEFINED CMAKE_RANLIB AND NOT CMAKE_RANLIB STREQUAL "")
-            list(APPEND OPENSSL_ENV "RANLIB=${CMAKE_RANLIB}")
-        endif()
-
-        set(OPENSSL_BUILD_COMMAND
-                ${OPENSSL_ENV}
-                ${OPENSSL_MAKE_EXECUTABLE}
-                ${OPENSSL_MAKE_ARGS}
-                build_libs)
-        set(OPENSSL_INSTALL_COMMAND
-                ${OPENSSL_ENV}
-                ${OPENSSL_MAKE_EXECUTABLE}
-                ${OPENSSL_MAKE_ARGS}
-                install_dev)
-    endif()
 endif()
 
 if(NOT DEFINED OPENSSL_CONFIGURE_COMMAND)
@@ -315,23 +243,6 @@ ExternalProject_Add(${SUNSHINE_OPENSSL_EXTERNAL_TARGET}
         PATCH_COMMAND ""
 )
 
-if(SUNSHINE_OPENSSL_PLATFORM STREQUAL "XBOX")
-    # The cross build disables OpenSSL's dependency generation. Reconfiguration
-    # or adapter changes must invalidate old objects compiled against other APIs.
-    ExternalProject_Add_Step(${SUNSHINE_OPENSSL_EXTERNAL_TARGET} refresh_compatibility
-            COMMAND ${OPENSSL_ENV} ${OPENSSL_MAKE_EXECUTABLE} clean
-            WORKING_DIRECTORY "${OPENSSL_BUILD_DIR}"
-            DEPENDEES configure
-            DEPENDERS build
-            DEPENDS
-                "${OPENSSL_NXDK_PATCH}"
-                "${CMAKE_SOURCE_DIR}/src/_nxdk_compat/openssl_compat.h"
-                "${CMAKE_SOURCE_DIR}/src/_nxdk_compat/include/dirent.h"
-                "${CMAKE_SOURCE_DIR}/src/_nxdk_compat/include/sys/stat.h"
-            COMMENT "Invalidate OpenSSL objects after nxdk compatibility changes"
-            LOG ON)
-endif()
-
 set(OpenSSL_FOUND TRUE)  # cmake-lint: disable=C0103
 set(OPENSSL_INCLUDE_DIR "${OPENSSL_INSTALL_DIR}/include")
 set(OPENSSL_CRYPTO_LIBRARY "${OPENSSL_INSTALL_DIR}/lib/libcrypto.a")
@@ -349,14 +260,12 @@ if(NOT TARGET OpenSSL::Crypto)
     set_target_properties(OpenSSL::Crypto PROPERTIES
             IMPORTED_LOCATION "${OPENSSL_CRYPTO_LIBRARY}"
             INTERFACE_INCLUDE_DIRECTORIES "${OPENSSL_INCLUDE_DIR}")
-    if(SUNSHINE_OPENSSL_PLATFORM STREQUAL "HOST")
-        if(WIN32)
-            # OpenSSL's MinGW static libraries leave the platform imports to the consumer.
-            target_link_libraries(OpenSSL::Crypto INTERFACE ws2_32 gdi32 crypt32 bcrypt)
-        else()
-            find_package(Threads REQUIRED)
-            target_link_libraries(OpenSSL::Crypto INTERFACE Threads::Threads)
-        endif()
+    if(WIN32)
+        # OpenSSL's MinGW static libraries leave the platform imports to the consumer.
+        target_link_libraries(OpenSSL::Crypto INTERFACE ws2_32 gdi32 crypt32 bcrypt)
+    else()
+        find_package(Threads REQUIRED)
+        target_link_libraries(OpenSSL::Crypto INTERFACE Threads::Threads)
     endif()
     add_dependencies(OpenSSL::Crypto ${SUNSHINE_OPENSSL_EXTERNAL_TARGET})
 endif()
@@ -371,7 +280,6 @@ if(NOT TARGET OpenSSL::SSL)
 endif()
 
 message(STATUS "OpenSSL version: ${OPENSSL_VERSION}")
-message(STATUS "OpenSSL platform: ${SUNSHINE_OPENSSL_PLATFORM}")
 message(STATUS "OpenSSL external target: ${SUNSHINE_OPENSSL_EXTERNAL_TARGET}")
 message(STATUS "OpenSSL provider: ${SUNSHINE_OPENSSL_PROVIDER}")
 message(STATUS "OpenSSL source dir: ${OPENSSL_SOURCE_DIR}")

@@ -291,25 +291,24 @@ Performance Stats is disabled.
    ```
 
 2. Follow the [XBDK installation instructions](https://github.com/XbFoundry/xbdk#install-and-use-the-sdk)
-   to install the host tools and set up the Xbox package repository. Use CMake 3.24 or newer on
-   Linux and macOS, or 3.25 or newer on Windows. On Windows, use an MSYS2 UCRT64 shell and install
+   to install the host tools and set up the Xbox package repository. Use CMake 3.24 or newer.
+   On Windows, use an MSYS2 UCRT64 shell and install
    Sunshine's additional build tools.
 
    ```bash
-   pacman -S --needed diffutils patch perl mingw-w64-ucrt-x86_64-make
+   pacman -S --needed diffutils patch mingw-w64-ucrt-x86_64-make
    ```
 
 3. Install the Xbox packages, then activate XBDK in the shell you use for Sunshine builds.
 
    ```bash
    source "${XDG_DATA_HOME:-$HOME/.local/share}/xbdk/activate.sh"
-   xbdk-pacman -Syu xbdk ffmpeg libusbohci lwip sdl sdl_image sdl_ttf zlib
+   xbdk-pacman -Syu xbdk ffmpeg jitterentropy libusbohci lwip openssl sdl sdl_image sdl_ttf zlib
    xbdk-activate
    ```
 
    Add `googletest` to the install command to build the Xbox test ISO with `--xbox-coverage`.
-   On Linux and macOS, ensure `patch` and `perl` are available for Sunshine's Xbox adapters and
-   bundled OpenSSL build. Documentation builds also need Doxygen, Graphviz and Node.js.
+   On Linux and macOS, ensure `patch` is available for Sunshine's Xbox adapters. Documentation builds also need Doxygen, Graphviz and Node.js.
 
 CI uses the XBDK setup action to install the same packages. To reproduce a specific package set,
 install from a fixed Pacman repository snapshot.
@@ -387,11 +386,10 @@ collects coverage. Sunshine registers its boot USB keyboard and mouse drivers
 with SDL before initializing gamepad input.
 
 Sunshine's `src/_nxdk_compat` adapters provide wall-clock, sleep, reentrant
-string, and GPU scanout support. To use the
-[XBDK OpenSSL package](https://github.com/XbFoundry/xbdk/tree/master/pkgbuilds/openssl),
-Sunshine needs to register an entropy source with `nxSetEntropySource()`
-before any OpenSSL call. The source needs validation on original Xbox hardware
-and separately in xemu.
+string, and GPU scanout support. Sunshine registers XBDK's
+[jitterentropy provider](https://github.com/XbFoundry/xbdk/tree/master/pkgbuilds/jitterentropy)
+for packaged OpenSSL. If its runtime health checks reject the timer, OpenSSL
+fails to seed or reseed. Original Xbox hardware needs separate entropy validation.
 
 ### CLion on Windows
 

@@ -41,8 +41,10 @@ jobs:
           install: >-
             ffmpeg
             googletest
+            jitterentropy
             libusbohci
             lwip
+            openssl
             sdl
             sdl_image
             sdl_ttf
@@ -54,7 +56,7 @@ jobs:
 
       - name: Install Sunshine dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get install --no-install-recommends -y patch perl libglx-mesa0 libusb-1.0-0 xvfb
+        run: sudo apt-get install --no-install-recommends -y patch libglx-mesa0 libusb-1.0-0 xvfb
 
       - name: Setup xemu
         shell: bash

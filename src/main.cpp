@@ -20,6 +20,8 @@
 #ifdef NXDK
   // nxdk includes
   #include <hal/debug.h>
+  #include <nxdk/entropy.h>
+  #include <nxdk/jitterentropy.h>
   #include <windows.h>  // NOSONAR(cpp:S3806) nxdk requires lowercase header names
 #else
   #include <SDL3/SDL_main.h>
@@ -254,6 +256,13 @@ namespace {
  * @return Process exit code.
  */
 int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
+#ifdef NXDK
+  // OpenSSL requests seed bytes lazily through the SDK's getentropy().
+  if (nxSetEntropySource(nxJitterEntropy) != 0) {
+    std::fputs("Failed to register Xbox entropy source\n", stderr);
+    return 1;
+  }
+#endif
 #if defined(SUNSHINE_NATIVE_CLIENT) && !defined(_WIN32)
   // A host can close a TCP connection while OpenSSL is writing to it.
   std::signal(SIGPIPE, SIG_IGN);

@@ -30,7 +30,15 @@ endfunction()
 
 # Prepare dependencies that are common to multiple Sunshine components
 macro(SUNSHINE_PREPARE_COMMON_DEPENDENCIES)
-    if(BUILD_NATIVE_CLIENT AND CMAKE_CROSSCOMPILING AND NOT SUNSHINE_BUILD_KIND STREQUAL "XBOX")
+    if(SUNSHINE_BUILD_KIND STREQUAL "XBOX")
+        xbdk_import_pkgconfig(OpenSSL::SSL libssl)
+        xbdk_import_pkgconfig(OpenSSL::Crypto libcrypto)
+        # moonlight-common-c also reads FindOpenSSL's library and include variables.
+        pkg_get_variable(OPENSSL_INCLUDE_DIR libcrypto includedir)
+        pkg_get_variable(_openssl_lib_dir libcrypto libdir)
+        set(OPENSSL_CRYPTO_LIBRARY "${_openssl_lib_dir}/libcrypto.lib")
+        set(OPENSSL_SSL_LIBRARY "${_openssl_lib_dir}/libssl.lib")
+    elseif(BUILD_NATIVE_CLIENT AND CMAKE_CROSSCOMPILING)
         # Cross SDKs supply their own static OpenSSL builds for the selected ABI.
         set(OPENSSL_USE_STATIC_LIBS TRUE)
         find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto SSL)

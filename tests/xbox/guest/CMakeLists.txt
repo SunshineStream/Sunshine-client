@@ -29,7 +29,7 @@ set(_nxdk_flush "${NXDK_DIR}/lib/pdclib/platform/xbox/functions/_PDCLIB/_PDCLIB_
 set_source_files_properties("${_nxdk_flush}" PROPERTIES
         COMPILE_DEFINITIONS "_PDCLIB_flushbuffer=sunshine_pdclib_flush_file")
 add_executable(sunshine_xbox_tests "${CMAKE_SOURCE_DIR}/tests/main.cpp"
-        console_serial.c gcov_serial.c ${SUNSHINE_UNIT_TEST_SOURCES}
+        console_serial.c entropy_test.cpp gcov_serial.c ${SUNSHINE_UNIT_TEST_SOURCES}
         "${_nxdk_flush}"
         $<TARGET_OBJECTS:sunshine_video_scanout>)
 target_include_directories(sunshine_xbox_tests SYSTEM PRIVATE ${SUNSHINE_XBOX_INCLUDE_DIRS})

@@ -21,6 +21,7 @@ xbdk_import_pkgconfig(SunshineXbox::FFmpeg libavcodec libswscale libswresample l
 xbdk_import_pkgconfig(SunshineXbox::Network lwip)
 xbdk_import_pkgconfig(SunshineXbox::USB libusbohci-hid)
 xbdk_import_pkgconfig(SunshineXbox::Zlib zlib)
+xbdk_import_pkgconfig(SunshineXbox::JitterEntropy jitterentropy)
 find_package(PkgConfig REQUIRED)
 pkg_get_variable(SUNSHINE_XBOX_LWIP_INCLUDE_DIR lwip includedir)
 set(SUNSHINE_XBOX_LWIP_POSIX_DIR "${SUNSHINE_XBOX_LWIP_INCLUDE_DIR}/compat/posix")
@@ -76,6 +77,7 @@ set(SUNSHINE_XBOX_LIBRARIES
         SunshineXbox::SDL
         OpenSSL::Crypto
         OpenSSL::SSL
+        SunshineXbox::JitterEntropy
 )
 target_include_directories(sunshine_xbox_executable SYSTEM PRIVATE ${SUNSHINE_XBOX_INCLUDE_DIRS})
 target_link_libraries(sunshine_xbox_executable PUBLIC ${SUNSHINE_XBOX_LIBRARIES})
