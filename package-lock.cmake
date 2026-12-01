@@ -24,6 +24,11 @@ endfunction()
 # renovate: datasource=github-releases depName=LizardByte/build-deps versioning=semver
 set(SUNSHINE_BUILD_DEPS_TAG v2026.1017.131201)
 
+# FFmpeg for mobile and TV SDK builds.
+# renovate: datasource=github-tags depName=FFmpeg/FFmpeg versioning=semver-coerced
+# extractVersion=^n(?<version>\d+\.\d+(?:\.\d+)?)$
+set(FFMPEG_VERSION 9.1)
+
 # Software AV1 decoding for mobile and TV SDK builds.
 # renovate: datasource=github-tags depName=videolan/dav1d
 set(DAV1D_CLIENT_VERSION 1.5.5)
