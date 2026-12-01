@@ -291,8 +291,9 @@ Performance Stats is disabled.
    ```
 
 2. Follow the [XBDK installation instructions](https://github.com/XbFoundry/xbdk#install-and-use-the-sdk)
-   to install the host tools and set up the Xbox package repository. On Windows, use an MSYS2 UCRT64
-   shell and install Sunshine's additional build tools.
+   to install the host tools and set up the Xbox package repository. Use CMake 3.24 or newer on
+   Linux and macOS, or 3.25 or newer on Windows. On Windows, use an MSYS2 UCRT64 shell and install
+   Sunshine's additional build tools.
 
    ```bash
    pacman -S --needed diffutils patch perl mingw-w64-ucrt-x86_64-make
@@ -321,6 +322,9 @@ inside the build tree. Host tests use the host compiler. The direct Xbox presets
 installed toolchain. For an IDE launched outside the activated shell, set
 `SUNSHINE_XBOX_PACKAGE_PREFIX` in a user preset to the installed package prefix, such as
 `C:/dev/xbdk/packages/opt/xbfoundry/xbox` on Windows.
+
+Set `XBDK_BUILD_ROOT` to a short absolute path outside the SDK installation if the workspace
+path is too long.
 
 Use a fresh build directory when switching from the previous vendored SDK, since CMake caches
 the compiler and toolchain paths. The Xbox build uses Sunshine's bundled OpenSSL port to retain

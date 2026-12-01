@@ -1,4 +1,11 @@
 # Resolve the installed SDK from activation or an explicit IDE/cache setting.
+if(CMAKE_VERSION VERSION_LESS "3.24")
+    message(FATAL_ERROR "The XBDK build requires CMake 3.24 or newer.")
+endif()
+if(CMAKE_HOST_WIN32 AND CMAKE_VERSION VERSION_LESS "3.25")
+    message(FATAL_ERROR "On Windows, the Xbox OpenSSL build requires CMake 3.25 or newer.")
+endif()
+
 set(SUNSHINE_XBOX_PACKAGE_PREFIX "" CACHE PATH "Installed XBDK package prefix")
 if(SUNSHINE_XBOX_PACKAGE_PREFIX)
     set(_sunshine_xbdk_prefix "${SUNSHINE_XBOX_PACKAGE_PREFIX}")
