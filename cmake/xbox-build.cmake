@@ -141,7 +141,8 @@ if(SUNSHINE_BUILD_AUDIO_EXPERIMENTS)
     target_link_options(audio_playback_probe PRIVATE /safeseh:no)
     target_link_libraries(audio_playback_probe PRIVATE
             SunshineXbox::FFmpeg SunshineXbox::SDL
-            XBDK::Runtime XBDK::AutomountD XBDK::WinMM sunshine_nxdk_compat moonlight-common-c)
+            XBDK::Runtime XBDK::AutomountD XBDK::Pbkit XBDK::WinMM
+            sunshine_nxdk_compat moonlight-common-c)
     xbdk_add_iso(audio_playback_probe_iso ALL TARGET audio_playback_probe
             TITLE "Opus audio playback probe" OUTPUT "AudioPlaybackProbe.iso" STAGING_DIR "audio-playback-probe")
 endif()

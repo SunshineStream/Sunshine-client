@@ -105,12 +105,10 @@ if(SUNSHINE_OPENSSL_PLATFORM STREQUAL "XBOX")
     find_program(OPENSSL_MAKE_EXECUTABLE NAMES make REQUIRED)
 
     if(SUNSHINE_OPENSSL_WINDOWS_HOST)
-        # CLion launches the build separately from configure. Give each OpenSSL step its tools.
-        sunshine_get_windows_msys2_usr_bin(_openssl_msys_bin)
-        sunshine_get_windows_msys2_msystem_bin(_openssl_ucrt_bin)
+        # Give each build step the same tools the XBDK toolchain selected during configure.
         list(APPEND OPENSSL_ENV
-                --modify "PATH=path_list_prepend:${_openssl_msys_bin}"
-                --modify "PATH=path_list_prepend:${_openssl_ucrt_bin}")
+                --modify "PATH=path_list_prepend:${XBDK_MSYS2_ROOT}/usr/bin"
+                --modify "PATH=path_list_prepend:${XBDK_MSYS2_ROOT}/ucrt64/bin")
     endif()
 
     set(OPENSSL_CONFIGURE_TARGET linux-x86)
