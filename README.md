@@ -326,10 +326,6 @@ installed toolchain. For an IDE launched outside the activated shell, set
 Set `XBDK_BUILD_ROOT` to a short absolute path outside the SDK installation if the workspace
 path is too long.
 
-Use a fresh build directory when switching from the previous vendored SDK, since CMake caches
-the compiler and toolchain paths. The Xbox build uses Sunshine's bundled OpenSSL port to retain
-its current entropy integration.
-
 For host and Xbox builds, CMake checks whether the compiler supports Clang's `unused-but-set-global` warning. When supported, this warning remains nonfatal for `moonlight-common-c`, whose debug counters are read only by assertions that are disabled in release builds. Other warnings retain the dependency's existing error policy.
 
 ```bash
@@ -391,9 +387,11 @@ collects coverage. Sunshine registers its boot USB keyboard and mouse drivers
 with SDL before initializing gamepad input.
 
 Sunshine's `src/_nxdk_compat` adapters provide wall-clock, sleep, reentrant
-string, and GPU scanout support. Sunshine builds its existing OpenSSL port for
-Xbox pairing and stream encryption. Switching to the packaged OpenSSL requires
-an application-provided cryptographic entropy source.
+string, and GPU scanout support. To use the
+[XBDK OpenSSL package](https://github.com/XbFoundry/xbdk/tree/master/pkgbuilds/openssl),
+Sunshine needs to register an entropy source with `nxSetEntropySource()`
+before any OpenSSL call. The source needs validation on original Xbox hardware
+and separately in xemu.
 
 ### CLion on Windows
 

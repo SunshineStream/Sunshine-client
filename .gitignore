@@ -41,8 +41,6 @@
 build/
 cmake-*/
 .local/
-# Existing checkouts may still have the former Xbox SDK submodule on disk.
-/third-party/nxdk/
 /.dockle/
 /_site/
 *.egg-info/

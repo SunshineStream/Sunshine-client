@@ -35,11 +35,22 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Setup XbFoundry SDK and toolchain
+      - name: Setup XBDK
         uses: XbFoundry/xbdk@c6b100aaa8341211e4ab5c6959fffd5b1040830f
         with:
-          install: ffmpeg googletest libusbohci lwip sdl sdl_image sdl_ttf zlib
-          msys2-install: diffutils mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-mesa
+          install: >-
+            ffmpeg
+            googletest
+            libusbohci
+            lwip
+            sdl
+            sdl_image
+            sdl_ttf
+            zlib
+          msys2-install: >-
+            diffutils
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-mesa
 
       - name: Install Sunshine dependencies (Linux)
         if: runner.os == 'Linux'
