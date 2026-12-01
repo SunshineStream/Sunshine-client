@@ -16,7 +16,9 @@ endif()
 set(XBOX_ISO "${CMAKE_CURRENT_BINARY_DIR}/${XBOX_ISO_NAME}")
 
 find_package(XBDK CONFIG REQUIRED)
-xbdk_import_pkgconfig(SunshineXbox::SDL sdl3 SDL3_image SDL3_ttf)
+find_package(SDL3 CONFIG REQUIRED)
+find_package(SDL3_image CONFIG REQUIRED)
+find_package(SDL3_ttf CONFIG REQUIRED)
 xbdk_import_pkgconfig(SunshineXbox::FFmpeg libavcodec libswscale libswresample libavutil)
 xbdk_import_pkgconfig(SunshineXbox::Network lwip)
 xbdk_import_pkgconfig(SunshineXbox::USB libusbohci-hid)
@@ -74,7 +76,9 @@ set(SUNSHINE_XBOX_LIBRARIES
         sunshine_nxdk_compat
         sunshine_pbkit_scanout
         XBDK::Pbkit
-        SunshineXbox::SDL
+        SDL3::SDL3
+        SDL3_image::SDL3_image
+        SDL3_ttf::SDL3_ttf
         OpenSSL::Crypto
         OpenSSL::SSL
         SunshineXbox::JitterEntropy
@@ -152,7 +156,7 @@ if(SUNSHINE_BUILD_AUDIO_EXPERIMENTS)
     target_compile_options(audio_playback_probe PRIVATE -std=gnu++17)
     target_link_options(audio_playback_probe PRIVATE /safeseh:no)
     target_link_libraries(audio_playback_probe PRIVATE
-            SunshineXbox::FFmpeg SunshineXbox::SDL
+            SunshineXbox::FFmpeg SDL3::SDL3
             XBDK::Runtime XBDK::AutomountD XBDK::Pbkit XBDK::WinMM
             sunshine_nxdk_compat moonlight-common-c)
     xbdk_add_iso(audio_playback_probe_iso ALL TARGET audio_playback_probe
