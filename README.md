@@ -290,89 +290,41 @@ Performance Stats is disabled.
    git submodule update --init --recursive
    ```
 
-2. Install nxdk prerequisites.
+2. Follow the [XBDK installation instructions](https://github.com/XbFoundry/xbdk#install-and-use-the-sdk)
+   to install the host tools and set up the Xbox package repository. On Windows, use an MSYS2 UCRT64
+   shell and install Sunshine's additional build tools.
 
-##### Windows
+   ```bash
+   pacman -S --needed diffutils patch perl mingw-w64-ucrt-x86_64-make
+   ```
 
-> [!NOTE]
-> Use the MSYS2 UCRT64 shell for Windows AMD64 and for building the original Xbox client on Windows.
+3. Install the Xbox packages, then activate XBDK in the shell you use for Sunshine builds.
 
-```bash
-pacman -Syu
-nxdk_dependencies=(
-  "bison"
-  "flex"
-  "git"
-  "make"
-  "mingw-w64-ucrt-x86_64-cmake"
-  "mingw-w64-ucrt-x86_64-clang"
-  "mingw-w64-ucrt-x86_64-gcc"
-  "mingw-w64-ucrt-x86_64-lld"
-  "mingw-w64-ucrt-x86_64-llvm"
-  "mingw-w64-ucrt-x86_64-llvm-tools"
-  "mingw-w64-ucrt-x86_64-make"
-  "mingw-w64-ucrt-x86_64-nasm"
-)
-sunshine_dependencies=(
-  "diffutils"
-  "patch"
-  "perl"
-  "mingw-w64-ucrt-x86_64-doxygen"
-  "mingw-w64-ucrt-x86_64-graphviz"
-  "mingw-w64-ucrt-x86_64-ninja"
-  "mingw-w64-ucrt-x86_64-nodejs"
-  "mingw-w64-ucrt-x86_64-pkgconf"
-)
-dependencies=("${nxdk_dependencies[@]}" "${sunshine_dependencies[@]}")
-pacman -S "${dependencies[@]}"
-```
+   ```bash
+   source "${XDG_DATA_HOME:-$HOME/.local/share}/xbdk/activate.sh"
+   xbdk-pacman -Syu xbdk ffmpeg libusbohci lwip sdl sdl_image sdl_ttf zlib
+   xbdk-activate
+   ```
 
-##### Debian/Ubuntu Linux
+   Add `googletest` to the install command to build the Xbox test ISO with `--xbox-coverage`.
+   On Linux and macOS, ensure `patch` and `perl` are available for Sunshine's Xbox adapters and
+   bundled OpenSSL build. Documentation builds also need Doxygen, Graphviz and Node.js.
 
-```bash
-nxdk_dependencies=(
-  "bison"
-  "build-essential"
-  "clang"
-  "cmake"
-  "flex"
-  "git"
-  "lld"
-  "llvm"
-  "nasm"
-)
-sunshine_dependencies=(
-  "patch"
-  "doxygen"
-  "graphviz"
-  "nodejs"
-)
-dependencies=("${nxdk_dependencies[@]}" "${sunshine_dependencies[@]}")
-apt install "${dependencies[@]}"
-```
-
-##### macOS
-
-```bash
-nxdk_dependencies=(
-  "cmake"
-  "coreutils"
-  "lld"
-  "llvm"
-  "nasm"
-)
-sunshine_dependencies=(
-  "doxygen"
-  "graphviz"
-  "node"
-)
-dependencies=("${nxdk_dependencies[@]}" "${sunshine_dependencies[@]}")
-brew install "${dependencies[@]}"
-```
+CI uses the XBDK setup action to install the same packages. To reproduce a specific package set,
+install from a fixed Pacman repository snapshot.
 
 #### Configure
 
-Configure the top-level project with the normal host toolchain. CMake uses the vendored `third-party/nxdk` checkout, copies its tracked sources and nested submodules into the build directory, bootstraps the required `nxdk` outputs there, builds the host-native tests with the standard compiler/linker, and drives the Xbox build through an internal child configure that reuses the stock `nxdk` toolchain.
+Configure the top-level project with the normal host toolchain. It delegates the Xbox build
+to the installed XBDK CMake toolchain, which prepares the runtime and the image packaging tools
+inside the build tree. Host tests use the host compiler. The direct Xbox presets use the same
+installed toolchain. For an IDE launched outside the activated shell, set
+`SUNSHINE_XBOX_PACKAGE_PREFIX` in a user preset to the installed package prefix, such as
+`C:/dev/xbdk/packages/opt/xbfoundry/xbox` on Windows.
+
+Use a fresh build directory when switching from the previous vendored SDK, since CMake caches
+the compiler and toolchain paths. The Xbox build uses Sunshine's bundled OpenSSL port to retain
+its current entropy integration.
 
 For host and Xbox builds, CMake checks whether the compiler supports Clang's `unused-but-set-global` warning. When supported, this warning remains nonfatal for `moonlight-common-c`, whose debug counters are read only by assertions that are disabled in release builds. Other warnings retain the dependency's existing error policy.
 
@@ -415,7 +367,9 @@ Linux and macOS. You can override it or force a clean build:
 ./build.sh cmake-build-custom clean
 ```
 
-To launch the same build from shells outside MSYS2 on Windows, use one of these wrappers:
+The build script can activate an SDK installed in the default location. If you installed XBDK
+elsewhere, activate it in the current shell before building. To launch the same build from
+shells outside MSYS2 on Windows, use one of these wrappers.
 
 ```bat
 build-ucrt64.bat
@@ -427,41 +381,15 @@ build-ucrt64.bat
 
 ### Dependency compatibility on Xbox
 
-The SDK submodule tracks upstream XboxDev/nxdk, including its upstream PDCLib. Sunshine's
-Xbox adapters live in `src/_nxdk_compat` and are built by `cmake/nxdk-compat.cmake`.
-All SDK libraries, host tools and generated lwIP files are built under the build
-directory, including for direct Xbox presets. `cmake/nxdk-toolchain.cmake` prepares
-that copy before compiler checks and then loads the stock nxdk toolchain. SDK
-revision changes and local edits to tracked SDK files refresh the copy; unrelated
-untracked files and existing build products are excluded. `SUNSHINE_NXDK_DIR`
-selects the source checkout; `SUNSHINE_NXDK_BUILD_DIR` selects the build copy.
+Sunshine uses the installed XBDK libraries and headers for codecs, networking,
+SDL, and Xbox guest tests. The guest ISO still runs Sunshine's own tests and
+collects coverage. Sunshine registers its boot USB keyboard and mouse drivers
+with SDL before initializing gamepad input.
 
-The Xbox child build fetches [nxdk-sdl3](https://github.com/Ryzee119/nxdk-sdl3),
-SDL3_image, and SDL3_ttf at the revisions in `package-lock.cmake`.
-Sunshine applies its boot USB keyboard and mouse hooks, video-mode integration,
-and audio teardown changes to copies of the port's drivers in the build directory.
-The shell uses the Xbox SDL3 renderer when the output mode supports it and falls
-back to software rendering. Streaming uses a software SDL3 renderer for its
-dialog and final fallback so the PVIDEO presenter can own pbkit.
-
-The local network target builds upstream lwIP with the streaming receive limits,
-socket options and mDNS enabled. The `network/nxdk-network.patch` compatibility
-patch is applied with `git apply` to build-directory copies, preserving thread
-priorities and safe packet drops on receive-pool exhaustion. The submodule
-sources stay unchanged. `nxNetInit` is compiled with the same settings so its
-network-interface layout matches lwIP.
-
-The compatibility layer provides real wall-clock, sleep and reentrant string helpers.
-FFmpeg's unused POSIX descriptor/file helpers and OpenSSL's optional POSIX directory
-and metadata queries fail explicitly with `ENOSYS`. Sunshine's Win32 file APIs,
-standard stdio and custom OpenSSL socket BIO continue to handle saved data and pairing.
-FFmpeg configure probes still link actual Xbox libraries and the local timing helpers.
-
-On Xbox, OpenSSL uses nxdk's random source to seed its generator and nxdk's
-threading primitives for concurrent pairing and stream encryption. OpenSSL
-disables POSIX descriptor I/O, and its custom socket BIO leaves socket ownership
-with the caller. FFmpeg builds its original file helpers through its generic
-platform path, with memory mapping and temporary-file creation disabled.
+Sunshine's `src/_nxdk_compat` adapters provide wall-clock, sleep, reentrant
+string, and GPU scanout support. Sunshine builds its existing OpenSSL port for
+Xbox pairing and stream encryption. Switching to the packaged OpenSSL requires
+an application-provided cryptographic entropy source.
 
 ### CLion on Windows
 
@@ -513,17 +441,18 @@ uv sync --locked
 uv run --locked python scripts/run-xbox-coverage.py cmake-build-release/xbox
 ```
 
-The build creates `SunshineTests.iso` beside the release ISO. It contains the regular unit tests
-from `tests/unit/` and the Xbox cases in `tests/xbox/guest/`. Desktop-only cases use platform guards.
-xemu prints GoogleTest output in color, including a `[ RUN ]` line as each test starts. The last
-start line identifies the test that was running during a crash or hang. The runner collects counters
+The build links XbFoundry's GoogleTest into `SunshineTests.iso` beside the release ISO. This disc
+contains the regular unit tests from `tests/unit/` and the Xbox cases in `tests/xbox/guest/`.
+Desktop-only cases use platform guards. xemu prints colored GoogleTest output, including a
+`[ RUN ]` line as each test starts. The last start line identifies the test that was running
+during a crash or hang. The runner collects counters
 on the second serial port and pairs them with the coverage notes from the same build. It writes
 JUnit, LCOV, and the captured data under `xbox/xemu-coverage/`. Each Xbox toolchain uploads its
 reports as CI artifacts. The coverage workflow publishes them to Codecov under `Xbox-guest-xemu-<OS>`.
 
 ## Host-native unit tests
 
-The Xbox executable cannot run directly on Windows, macOS, or Linux, so the top-level project builds `test_sunshine` natively while the Xbox binary is built by an internal child configure that uses the `nxdk` toolchain. Keep Xbox runtime code thin and move logic you want to test into platform-neutral sources that can be linked into `test_sunshine`.
+The Xbox executable cannot run directly on Windows, macOS, or Linux, so the top-level project builds `test_sunshine` natively while the Xbox binary is built by an internal child configure that uses the XBDK toolchain. Keep Xbox runtime code thin and move logic you want to test into platform-neutral sources that can be linked into `test_sunshine`.
 
 ### Windows via MSYS2 UCRT64
 

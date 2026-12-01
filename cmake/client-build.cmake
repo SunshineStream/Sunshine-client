@@ -93,10 +93,6 @@ set(SUNSHINE_CLIENT_ASSET_ROOT "${CMAKE_CURRENT_BINARY_DIR}/client-assets/assets
 set(_client_assets "${SUNSHINE_CLIENT_ASSET_ROOT}")
 add_custom_target(stage_client_assets
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${_client_assets}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_client_assets}/fonts"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/third-party/nxdk/samples/sdl_ttf/vegur-regular.ttf"
-            "${_client_assets}/fonts/vegur-regular.ttf"
         COMMAND "${CMAKE_COMMAND}" "-DLUCIDE_SOURCE_DIR=${SUNSHINE_LUCIDE_SOURCE_DIR}"
             "-DLUCIDE_ASSET_DIR=${_client_assets}" -P "${CMAKE_CURRENT_LIST_DIR}/stage-lucide.cmake"
         COMMENT "Stage Sunshine client assets"

@@ -67,9 +67,9 @@
     {
       "name": "xbox-release (ucrt64)",
       "displayName": "Xbox Release (UCRT64)",
-      "description": "Build the Original Xbox ISO directly with nxdk",
+      "description": "Build the Original Xbox ISO directly with XBDK",
       "generator": "Unix Makefiles",
-      "toolchainFile": "${sourceDir}/cmake/nxdk-toolchain.cmake",
+      "toolchainFile": "${sourceDir}/cmake/xbdk-toolchain.cmake",
       "binaryDir": "${sourceDir}/cmake-build-xbox-release-ucrt64",
       "environment": {
         "CHERE_INVOKING": "1",
@@ -81,16 +81,13 @@
         "CMAKE_DEPENDS_USE_COMPILER": "FALSE",
         "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "CMAKE_TRY_COMPILE_TARGET_TYPE": "STATIC_LIBRARY",
-        "SUNSHINE_BUILD_KIND": "XBOX",
-        "SUNSHINE_NXDK_NATIVE_COMPILER": "ON",
-        "SUNSHINE_NXDK_DIR": "${sourceDir}/third-party/nxdk"
+        "SUNSHINE_BUILD_KIND": "XBOX"
       }
     },
     {
       "name": "xbox-debug (ucrt64)",
       "displayName": "Xbox Debug (UCRT64)",
-      "description": "Build the Original Xbox ISO directly with nxdk and debug symbols",
+      "description": "Build the Original Xbox ISO directly with XBDK and debug symbols",
       "inherits": "xbox-release (ucrt64)",
       "binaryDir": "${sourceDir}/cmake-build-xbox-debug-ucrt64",
       "cacheVariables": {

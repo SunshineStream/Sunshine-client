@@ -104,7 +104,7 @@ endif()
 if(SUNSHINE_OPENSSL_PLATFORM STREQUAL "XBOX")
     find_program(OPENSSL_MAKE_EXECUTABLE NAMES make REQUIRED)
 
-    if(SUNSHINE_OPENSSL_WINDOWS_HOST AND SUNSHINE_NXDK_NATIVE_COMPILER)
+    if(SUNSHINE_OPENSSL_WINDOWS_HOST)
         # CLion launches the build separately from configure. Give each OpenSSL step its tools.
         sunshine_get_windows_msys2_usr_bin(_openssl_msys_bin)
         sunshine_get_windows_msys2_msystem_bin(_openssl_ucrt_bin)
@@ -138,15 +138,13 @@ if(SUNSHINE_OPENSSL_PLATFORM STREQUAL "XBOX")
             "${CMAKE_SOURCE_DIR}/src/_nxdk_compat/openssl_compat.h"
             "-I${CMAKE_SOURCE_DIR}/src/_nxdk_compat/include"
             "-I${NXDK_DIR}/lib"
-            "-I${NXDK_DIR}/lib/net"
             "-I${NXDK_DIR}/lib/xboxrt/libc_extensions"
             "-I${NXDK_DIR}/lib/pdclib/include"
             "-I${NXDK_DIR}/lib/pdclib/platform/xbox/include"
             "-I${NXDK_DIR}/lib/winapi"
             "-I${NXDK_DIR}/lib/xboxrt/vcruntime"
-            "-I${NXDK_DIR}/lib/net/lwip/src/include"
-            "-I${NXDK_DIR}/lib/net/lwip/src/include/compat/posix"
-            "-I${NXDK_DIR}/lib/net/nforceif/include"
+            "-I${SUNSHINE_XBOX_LWIP_INCLUDE_DIR}"
+            "-I${SUNSHINE_XBOX_LWIP_POSIX_DIR}"
     )
     list(JOIN OPENSSL_CPPFLAGS_LIST " " OPENSSL_CPPFLAGS)
 

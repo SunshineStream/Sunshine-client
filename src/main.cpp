@@ -38,6 +38,10 @@
 #include "src/startup/video_mode.h"
 #include "src/ui/shell_screen.h"
 
+#ifdef NXDK
+  #include "src/platform/usb_input.h"
+#endif
+
 namespace {
 
   struct StartupTaskState {
@@ -318,6 +322,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
 
   // Window surfaces must stay independent of the renderer and of pbkit.
   SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+  if (!input::register_xbox_usb_input()) {
+    return report_startup_failure("sdl", "SDL initialized USB before Sunshine registered its input callbacks");
+  }
   debug_print_startup_checkpoint("About to call SDL_Init");
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
     return report_startup_failure("sdl", std::string("SDL_Init failed: ") + SDL_GetError());

@@ -101,6 +101,13 @@ case "${HOST_SYSTEM}" in
     ;;
 esac
 
+xbdk_activation="${XDG_DATA_HOME:-$HOME/.local/share}/xbdk/activate.sh"
+if [[ -z "${XBOX_PACKAGE_PREFIX:-}" && -f "$xbdk_activation" ]]; then
+  # shellcheck disable=SC1090
+  source "$xbdk_activation"
+  xbdk-activate
+fi
+
 if [[ "${CLEAN_BUILD}" -eq 1 ]]; then
   rm -rf "${BUILD_DIR_PATH}"
 fi

@@ -2,6 +2,8 @@
  * @file src/platform/usb_input.cpp
  * @brief Bridges nxdk USB boot HID interfaces into SDL's keyboard and mouse event state.
  */
+#include "src/platform/usb_input.h"
+
 // standard includes
 #include <algorithm>
 #include <array>
@@ -10,6 +12,7 @@
 
 // lib includes
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_xbox.h>
 
 // nxdk includes
 #include <xboxkrnl/xboxkrnl.h>
@@ -24,7 +27,7 @@ extern "C" {
 // local includes
 #include "src/input/usb_hid.h"
 
-// The pinned SDL3 port exposes these internal entry points to its drivers.
+// The static Xbox SDL package exposes these internal entry points to its drivers.
 extern "C" {
   /**
    * @brief Submit a boot-HID key on SDL's event thread and update modifier state.
@@ -219,7 +222,7 @@ namespace {
 /**
  * @brief Register boot HID before nxdk's SDL joystick driver begins USB enumeration.
  */
-extern "C" void sunshine_usb_input_initialize() {
+static void initialize_usb_input() {
   usbh_hid_init();
   usbh_install_hid_conn_callback(connected, disconnected);
 }
@@ -227,7 +230,7 @@ extern "C" void sunshine_usb_input_initialize() {
 /**
  * @brief Drain USB input from SDL's platform event pump without calling SDL at DPC level.
  */
-extern "C" void sunshine_usb_input_pump() {
+static void pump_usb_input() {
   static input::BootHidInput input(dispatch);
   for (;;) {
     UsbReport report;
@@ -259,4 +262,8 @@ extern "C" void sunshine_usb_input_pump() {
       input.report(report.device, report.bytes.data(), report.length);
     }
   }
+}
+
+bool input::register_xbox_usb_input() {
+  return SDL_SetXboxUSBInputCallbacks(initialize_usb_input, pump_usb_input);
 }

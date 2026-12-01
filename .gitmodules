@@ -7,8 +7,3 @@
 	url = https://github.com/LizardByte/lizardbyte-common.git
 	branch = master
 	shallow = true
-[submodule "third-party/nxdk"]
-	path = third-party/nxdk
-	url = https://github.com/XboxDev/nxdk.git
-	branch = master
-	shallow = true

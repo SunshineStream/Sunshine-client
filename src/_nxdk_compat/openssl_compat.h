@@ -81,13 +81,3 @@ static inline int sunshine_openssl_getentropy(void *buffer, size_t size) {
 
 /** @brief Use nxdk's narrow-character semaphore API in OpenSSL's Win32 thread backend. */
 #define CreateSemaphoreA CreateSemaphore
-/** @brief Publish thread initialization before other Xbox threads observe completion. */
-#define MemoryBarrier() __atomic_thread_fence(__ATOMIC_SEQ_CST)
-/** @brief Provide the Win32 add-and-fetch operation on the Xbox CPU. */
-#define InterlockedAdd64(target, value) __atomic_add_fetch((target), (value), __ATOMIC_SEQ_CST)
-/** @brief Provide the Win32 fetch-and-AND operation on the Xbox CPU. */
-#define InterlockedAnd64(target, value) __atomic_fetch_and((target), (value), __ATOMIC_SEQ_CST)
-/** @brief Provide the Win32 64-bit fetch-and-OR operation on the Xbox CPU. */
-#define InterlockedOr64(target, value) __atomic_fetch_or((target), (value), __ATOMIC_SEQ_CST)
-/** @brief Provide the Win32 32-bit fetch-and-OR operation on the Xbox CPU. */
-#define InterlockedOr(target, value) __atomic_fetch_or((target), (value), __ATOMIC_SEQ_CST)
