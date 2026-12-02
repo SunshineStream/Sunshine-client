@@ -52,13 +52,9 @@ set_property(SOURCE
 
 add_executable(sunshine_xbox_executable
         ${SUNSHINE_SOURCES}
+        "${CMAKE_SOURCE_DIR}/src/_nxdk_compat/fenv_compat.cpp"
 )
 set_target_properties(sunshine_xbox_executable PROPERTIES OUTPUT_NAME "${CMAKE_PROJECT_NAME}")
-target_sources(sunshine_xbox_executable
-        PRIVATE
-        "${CMAKE_SOURCE_DIR}/src/_nxdk_compat/fenv_compat.cpp"
-        $<TARGET_OBJECTS:sunshine_video_scanout>
-)
 set(SUNSHINE_XBOX_INCLUDE_DIRS
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${tomlplusplus_SOURCE_DIR}/include"

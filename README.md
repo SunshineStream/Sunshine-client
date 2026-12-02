@@ -380,13 +380,14 @@ build-ucrt64.bat
 
 ### Dependency compatibility on Xbox
 
-Sunshine uses the installed XBDK libraries and headers for codecs, networking,
-SDL, and Xbox guest tests. The guest ISO still runs Sunshine's own tests and
-collects coverage. Sunshine registers its boot USB keyboard and mouse drivers
-with SDL before initializing gamepad input.
+Sunshine uses the installed XBDK libraries and headers for codecs and networking,
+and the CMake targets supplied by the SDL and GoogleTest packages. The guest ISO
+runs Sunshine's tests and collects coverage. Sunshine registers its boot USB
+keyboard and mouse drivers with SDL before initializing gamepad input.
 
-Sunshine's `src/_nxdk_compat` adapters provide wall-clock, sleep, reentrant
-string, and GPU scanout support. Sunshine registers XBDK's
+Sunshine opts into XBDK's CPU framebuffer retention before setting the initial
+display mode. Its `src/_nxdk_compat` adapters provide wall-clock, sleep,
+reentrant string, and pbkit support. Sunshine registers XBDK's
 [jitterentropy provider](https://github.com/XbFoundry/xbdk/tree/master/pkgbuilds/jitterentropy)
 for packaged OpenSSL. If its runtime health checks reject the timer, OpenSSL
 fails to seed or reseed. Original Xbox hardware needs separate entropy validation.

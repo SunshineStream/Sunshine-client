@@ -36,7 +36,7 @@ jobs:
           submodules: recursive
 
       - name: Setup XBDK
-        uses: XbFoundry/xbdk@c6b100aaa8341211e4ab5c6959fffd5b1040830f
+        uses: XbFoundry/xbdk@3e1392249d0ce1412bb7938203a2cb085f072639
         with:
           install: >-
             ffmpeg

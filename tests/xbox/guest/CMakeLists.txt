@@ -1,6 +1,6 @@
-xbdk_import_pkgconfig(SunshineXbox::GoogleTest gtest)
+find_package(GTest CONFIG REQUIRED)
 add_library(sunshine_xbox_gtest INTERFACE)
-target_link_libraries(sunshine_xbox_gtest INTERFACE SunshineXbox::GoogleTest)
+target_link_libraries(sunshine_xbox_gtest INTERFACE GTest::gtest)
 target_include_directories(sunshine_xbox_gtest SYSTEM INTERFACE
         "${CMAKE_SOURCE_DIR}/third-party/lizardbyte-common/tests/support/include")
 target_compile_definitions(sunshine_xbox_gtest INTERFACE
@@ -30,8 +30,7 @@ set_source_files_properties("${_nxdk_flush}" PROPERTIES
         COMPILE_DEFINITIONS "_PDCLIB_flushbuffer=sunshine_pdclib_flush_file")
 add_executable(sunshine_xbox_tests "${CMAKE_SOURCE_DIR}/tests/main.cpp"
         console_serial.c entropy_test.cpp gcov_serial.c ${SUNSHINE_UNIT_TEST_SOURCES}
-        "${_nxdk_flush}"
-        $<TARGET_OBJECTS:sunshine_video_scanout>)
+        "${_nxdk_flush}")
 target_include_directories(sunshine_xbox_tests SYSTEM PRIVATE ${SUNSHINE_XBOX_INCLUDE_DIRS})
 get_target_property(_coverage_sources sunshine_xbox_coverage SOURCES)
 list(LENGTH _coverage_sources _coverage_source_count)

@@ -251,6 +251,8 @@ namespace {
 /**
  * @brief Initialize the client runtime and enter the main shell loop.
  *
+ * On Xbox, request CPU framebuffer retention before configuring the display.
+ *
  * @param argc Number of command-line arguments.
  * @param argv Command-line arguments.
  * @return Process exit code.
@@ -326,6 +328,8 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
     (std::string("About to call XVideoSetMode with ") + std::to_string(bestVideoMode.width) + "x" + std::to_string(bestVideoMode.height) + ", bpp=" + std::to_string(bestVideoMode.bpp) + ", refresh=" + std::to_string(bestVideoMode.refresh)).c_str()
   );
 
+  // Keep CPU scanout separate from GPU surfaces that can survive mode changes in xemu's VRAM cache.
+  XVideoSetFramebufferReserve(startup::xbox_framebuffer_reserve_bytes(videoModeSelection.availableVideoModes));
   const BOOL setVideoModeResult = XVideoSetMode(bestVideoMode.width, bestVideoMode.height, bestVideoMode.bpp, bestVideoMode.refresh);
   debug_print_startup_checkpoint(setVideoModeResult ? "Returned from XVideoSetMode successfully" : "XVideoSetMode returned failure");
 
