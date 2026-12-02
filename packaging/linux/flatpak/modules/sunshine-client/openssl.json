@@ -7,8 +7,8 @@
       "versioning": "regex:^openssl-(?<major>[0-9]+)[.](?<minor>[0-9]+)[.](?<patch>[0-9]+)$"
     },
     "url": "https://github.com/openssl/openssl.git",
-    "tag": "openssl-4.1.0",
-    "commit": "2f4e3a5fec05394068cfa7379890ab552483a8a6",
+    "tag": "openssl-4.1.1",
+    "commit": "e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39",
     "disable-submodules": true,
     "dest": "deps/openssl",
     "x-checker-data": {
