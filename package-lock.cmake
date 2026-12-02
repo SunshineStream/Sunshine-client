@@ -78,7 +78,7 @@ sunshine_declare_source_package(nxdk_sdl3
 # OpenSSL
 # renovate: datasource=github-tags depName=openssl/openssl
 # versioning=regex:^openssl-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
-set(OPENSSL_TAG openssl-4.1.0)
+set(OPENSSL_TAG openssl-4.1.1)
 string(REGEX REPLACE "^openssl-" "" OPENSSL_VERSION "${OPENSSL_TAG}")
 set(OPENSSL_XBOX_SOURCE_OPTIONS)
 if(SUNSHINE_BUILD_KIND STREQUAL "XBOX")
