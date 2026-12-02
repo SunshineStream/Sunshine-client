@@ -48,7 +48,6 @@ jobs:
             sdl
             sdl_image
             sdl_ttf
-            ttf-vegur
             zlib
           msys2-install: >-
             diffutils

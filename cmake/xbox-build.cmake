@@ -105,29 +105,19 @@ endif()
 
 # Include the asset list so removals also restage the disc and rebuild the ISO.
 file(GLOB_RECURSE _xbox_assets LIST_DIRECTORIES FALSE CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/*")
-get_filename_component(_xbdk_share "${XBDK_DIR}/../.." ABSOLUTE)
-set(_vegur_font "${_xbdk_share}/fonts/TTF/vegur-regular.ttf")
-set(_vegur_notice "${_xbdk_share}/licenses/ttf-vegur/LICENSE")
-if(NOT EXISTS "${_vegur_font}" OR NOT EXISTS "${_vegur_notice}")
-    message(FATAL_ERROR "Install ttf-vegur in the active XBDK package root (see README.md).")
-endif()
 set(_asset_manifest "${CMAKE_CURRENT_BINARY_DIR}/xbox-assets.txt")
 file(GENERATE OUTPUT "${_asset_manifest}" CONTENT "${SUNSHINE_LUCIDE_SOURCE_DIR}
 ${_xbox_assets}
-${_vegur_font}
-${_vegur_notice}
 ")
 set(_asset_stamp "${XBOX_XBE_DIR}/assets/licenses/lucide.txt")
 add_custom_command(OUTPUT "${_asset_stamp}"
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${XBOX_XBE_DIR}/assets"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${XBOX_XBE_DIR}/assets"
-        COMMAND "${CMAKE_COMMAND}" -E copy "${_vegur_font}" "${XBOX_XBE_DIR}/assets/fonts/vegur-regular.ttf"
-        COMMAND "${CMAKE_COMMAND}" -E copy "${_vegur_notice}" "${XBOX_XBE_DIR}/assets/licenses/vegur.txt"
         COMMAND "${CMAKE_COMMAND}"
             "-DLUCIDE_SOURCE_DIR=${SUNSHINE_LUCIDE_SOURCE_DIR}"
             "-DLUCIDE_ASSET_DIR=${XBOX_XBE_DIR}/assets"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/stage-lucide.cmake"
-        DEPENDS "${_asset_manifest}" ${_xbox_assets} "${_vegur_font}" "${_vegur_notice}"
+        DEPENDS "${_asset_manifest}" ${_xbox_assets}
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/stage-lucide.cmake"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/remove-legacy-brand-assets.cmake"
         COMMENT "Stage Sunshine assets for Original Xbox"

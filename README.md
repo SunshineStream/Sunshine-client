@@ -303,7 +303,7 @@ Performance Stats is disabled.
 
    ```bash
    source "${XDG_DATA_HOME:-$HOME/.local/share}/xbdk/activate.sh"
-   xbdk-pacman -Syu xbdk ffmpeg jitterentropy libusbohci lwip openssl sdl sdl_image sdl_ttf ttf-vegur zlib
+   xbdk-pacman -Syu xbdk ffmpeg jitterentropy libusbohci lwip openssl sdl sdl_image sdl_ttf zlib
    xbdk-activate
    ```
 
