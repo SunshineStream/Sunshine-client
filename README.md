@@ -318,9 +318,10 @@ install from a fixed Pacman repository snapshot.
 Configure the top-level project with the normal host toolchain. It delegates the Xbox build
 to the installed XBDK CMake toolchain, which prepares the runtime and the image packaging tools
 inside the build tree. Host tests use the host compiler. The direct Xbox presets use the same
-installed toolchain. For an IDE launched outside the activated shell, set
-`SUNSHINE_XBOX_PACKAGE_PREFIX` in a user preset to the installed package prefix, such as
-`C:/dev/xbdk/packages/opt/xbfoundry/xbox` on Windows.
+installed toolchain. Builds can find XBDK's default installation from an IDE such as CLion
+without activating a shell. On Windows, the default path is relative to the MSYS2 home directory.
+For a custom installation, set `SUNSHINE_XBOX_PACKAGE_PREFIX` in a user preset to the package
+prefix, such as `C:/dev/xbdk/packages/opt/xbfoundry/xbox`.
 
 Set `XBDK_BUILD_ROOT` to a short absolute path outside the SDK installation if the workspace
 path is too long.
