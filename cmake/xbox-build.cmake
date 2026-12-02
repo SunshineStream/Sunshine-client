@@ -16,13 +16,14 @@ endif()
 set(XBOX_ISO "${CMAKE_CURRENT_BINARY_DIR}/${XBOX_ISO_NAME}")
 
 find_package(XBDK CONFIG REQUIRED)
+# Register the Xbox zlib target before SDL_image looks up PNG and its dependencies.
+find_package(ZLIB CONFIG REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(SDL3_image CONFIG REQUIRED)
 find_package(SDL3_ttf CONFIG REQUIRED)
 find_package(FFmpeg CONFIG REQUIRED COMPONENTS avcodec avutil swresample swscale)
 find_package(lwIP CONFIG REQUIRED)
 find_package(libusbohci CONFIG REQUIRED)
-find_package(ZLIB CONFIG REQUIRED)
 find_package(JitterEntropy CONFIG REQUIRED)
 
 # ENet and the client use the POSIX compatibility headers bundled with lwIP.
