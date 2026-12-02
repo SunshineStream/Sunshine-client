@@ -38,7 +38,6 @@ target_compile_definitions(sunshine_xbox_tests PRIVATE ${SUNSHINE_XBOX_COMPILE_D
         SUNSHINE_GCOV_MAX_WRITERS=${_coverage_source_count})
 target_link_libraries(sunshine_xbox_tests PRIVATE
         sunshine_xbox_coverage sunshine_xbox_gtest ${SUNSHINE_XBOX_LIBRARIES})
-target_link_options(sunshine_xbox_tests PRIVATE /safeseh:no)
 
 xbdk_add_iso(sunshine_xbox_test_iso ALL TARGET sunshine_xbox_tests TITLE "Sunshine Tests"
         OUTPUT "${CMAKE_BINARY_DIR}/SunshineTests.iso" STAGING_DIR "${CMAKE_CURRENT_BINARY_DIR}/xbe")

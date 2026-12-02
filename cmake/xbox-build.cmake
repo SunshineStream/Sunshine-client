@@ -19,13 +19,14 @@ find_package(XBDK CONFIG REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(SDL3_image CONFIG REQUIRED)
 find_package(SDL3_ttf CONFIG REQUIRED)
-xbdk_import_pkgconfig(SunshineXbox::FFmpeg libavcodec libswscale libswresample libavutil)
-xbdk_import_pkgconfig(SunshineXbox::Network lwip)
-xbdk_import_pkgconfig(SunshineXbox::USB libusbohci-hid)
-xbdk_import_pkgconfig(SunshineXbox::Zlib zlib)
-xbdk_import_pkgconfig(SunshineXbox::JitterEntropy jitterentropy)
-find_package(PkgConfig REQUIRED)
-pkg_get_variable(SUNSHINE_XBOX_LWIP_INCLUDE_DIR lwip includedir)
+find_package(FFmpeg CONFIG REQUIRED COMPONENTS avcodec avutil swresample swscale)
+find_package(lwIP CONFIG REQUIRED)
+find_package(libusbohci CONFIG REQUIRED)
+find_package(ZLIB CONFIG REQUIRED)
+find_package(JitterEntropy CONFIG REQUIRED)
+
+# ENet and the client use the POSIX compatibility headers bundled with lwIP.
+get_target_property(SUNSHINE_XBOX_LWIP_INCLUDE_DIR lwIP::lwIP INTERFACE_INCLUDE_DIRECTORIES)
 set(SUNSHINE_XBOX_LWIP_POSIX_DIR "${SUNSHINE_XBOX_LWIP_INCLUDE_DIR}/compat/posix")
 
 include("${CMAKE_SOURCE_DIR}/cmake/nxdk-compat.cmake")
@@ -62,10 +63,13 @@ set(SUNSHINE_XBOX_INCLUDE_DIRS
 )
 set(SUNSHINE_XBOX_LIBRARIES
         moonlight-common-c
-        SunshineXbox::FFmpeg
-        SunshineXbox::Network
-        SunshineXbox::USB
-        SunshineXbox::Zlib
+        FFmpeg::avcodec
+        FFmpeg::avutil
+        FFmpeg::swresample
+        FFmpeg::swscale
+        lwIP::lwIP
+        libusbohci::hid
+        ZLIB::ZLIB
         XBDK::Runtime
         XBDK::AutomountD
         XBDK::WinMM
@@ -77,7 +81,7 @@ set(SUNSHINE_XBOX_LIBRARIES
         SDL3_ttf::SDL3_ttf
         OpenSSL::Crypto
         OpenSSL::SSL
-        SunshineXbox::JitterEntropy
+        JitterEntropy::JitterEntropy
 )
 target_include_directories(sunshine_xbox_executable SYSTEM PRIVATE ${SUNSHINE_XBOX_INCLUDE_DIRS})
 target_link_libraries(sunshine_xbox_executable PUBLIC ${SUNSHINE_XBOX_LIBRARIES})
@@ -86,9 +90,6 @@ target_compile_options(sunshine_xbox_executable
         ${SUNSHINE_COMPILE_OPTIONS}
         $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>
 )
-# NASM's freestanding i386 objects do not carry Windows SafeSEH metadata; the
-# final Xbox image is packaged as XBE and does not use the Windows PE loader.
-target_link_options(sunshine_xbox_executable PRIVATE /safeseh:no)
 set(SUNSHINE_XBOX_COMPILE_DEFINITIONS
         XBOX
         NXDK
@@ -140,9 +141,8 @@ if(SUNSHINE_BUILD_AUDIO_EXPERIMENTS)
     target_include_directories(audio_playback_probe PRIVATE "${CMAKE_SOURCE_DIR}")
     target_compile_definitions(audio_playback_probe PRIVATE NXDK XBOX)
     target_compile_options(audio_playback_probe PRIVATE -std=gnu++17)
-    target_link_options(audio_playback_probe PRIVATE /safeseh:no)
     target_link_libraries(audio_playback_probe PRIVATE
-            SunshineXbox::FFmpeg SDL3::SDL3
+            FFmpeg::avcodec FFmpeg::avutil FFmpeg::swresample SDL3::SDL3
             XBDK::Runtime XBDK::AutomountD XBDK::Pbkit XBDK::WinMM
             sunshine_nxdk_compat moonlight-common-c)
     xbdk_add_iso(audio_playback_probe_iso ALL TARGET audio_playback_probe

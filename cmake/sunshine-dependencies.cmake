@@ -31,6 +31,7 @@ endfunction()
 # Prepare dependencies that are common to multiple Sunshine components
 macro(SUNSHINE_PREPARE_COMMON_DEPENDENCIES)
     if(SUNSHINE_BUILD_KIND STREQUAL "XBOX")
+        find_package(PkgConfig REQUIRED)
         xbdk_import_pkgconfig(OpenSSL::SSL libssl)
         xbdk_import_pkgconfig(OpenSSL::Crypto libcrypto)
         # moonlight-common-c also reads FindOpenSSL's library and include variables.
@@ -73,7 +74,7 @@ macro(SUNSHINE_PREPARE_COMMON_DEPENDENCIES)
     if(SUNSHINE_BUILD_KIND STREQUAL "XBOX")
         if(TARGET enet)
             target_compile_definitions(enet PRIVATE NXDK)
-            target_link_libraries(enet PUBLIC XBDK::Runtime SunshineXbox::Network sunshine_nxdk_compat)
+            target_link_libraries(enet PUBLIC XBDK::Runtime lwIP::lwIP sunshine_nxdk_compat)
             target_include_directories(enet PRIVATE
                     "${SUNSHINE_XBOX_LWIP_POSIX_DIR}")
             target_compile_options(enet PRIVATE -Wno-unused-function -Wno-error=unused-function)
@@ -81,7 +82,7 @@ macro(SUNSHINE_PREPARE_COMMON_DEPENDENCIES)
 
         if(TARGET moonlight-common-c)
             target_compile_definitions(moonlight-common-c PRIVATE NXDK)
-            target_link_libraries(moonlight-common-c PUBLIC sunshine_nxdk_compat SunshineXbox::Network)
+            target_link_libraries(moonlight-common-c PUBLIC sunshine_nxdk_compat lwIP::lwIP)
             target_include_directories(moonlight-common-c PRIVATE
                     "${SUNSHINE_XBOX_LWIP_POSIX_DIR}")
             target_compile_options(moonlight-common-c PRIVATE
