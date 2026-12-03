@@ -79,9 +79,16 @@ jobs:
           # recursively list all files in build directory
           ls -R "${CMAKE_BUILD}"
 
-          # move artifacts
-          mkdir -p artifacts
-          tar -czf artifacts/Sunshine-client-XboxOG-XBE.tar.gz "./${CMAKE_BUILD}/xbox/xbe"
+      - name: Package artifacts
+        run: |
+          set -e
+          staging_dir=$(mktemp -d "${CMAKE_BUILD}/xbox/package.XXXXXX")
+          trap 'rm -rf -- "${staging_dir}"' EXIT
+
+          mkdir -p artifacts "${staging_dir}/Sunshine"
+          cp -R "${CMAKE_BUILD}/xbox/xbe/default.xbe" "${CMAKE_BUILD}/xbox/xbe/assets" "${staging_dir}/Sunshine/"
+          cmake -E chdir "${staging_dir}" cmake -E tar cf \
+            "${PWD}/artifacts/Sunshine-client-XboxOG.zip" --format=zip Sunshine
           cp "${CMAKE_BUILD}/xbox/Sunshine.iso" artifacts/Sunshine-client-XboxOG.iso
 
       - name: Upload Artifacts
