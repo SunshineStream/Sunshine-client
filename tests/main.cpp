@@ -10,6 +10,8 @@
 // lib includes
 #include <lizardbyte/common/testing.h>
 #ifdef NXDK
+  #include <nxdk/entropy.h>
+  #include <nxdk/jitterentropy.h>
   #include <synchapi.h>
   #include <xboxkrnl/xboxkrnl.h>
 
@@ -53,6 +55,11 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   // The emulated serial port carries ANSI escapes even though the guest has no terminal device.
   GTEST_FLAG_SET(color, "yes");
   sunshine_prepare_guest_records();
+  if (nxSetEntropySource(nxJitterEntropy) != 0) {
+    DbgPrint("Failed to register the Xbox guest entropy source\r\n");
+    sunshine_write_guest_text("SUNSHINE_TEST_DONE 1 0\r\n");
+    return 1;
+  }
   if (!platform::ensure_directory_exists(test_support::guest_scratch_directory)) {
     DbgPrint("Failed to create the Xbox guest test directory\r\n");
     sunshine_write_guest_text("SUNSHINE_TEST_DONE 1 0\r\n");

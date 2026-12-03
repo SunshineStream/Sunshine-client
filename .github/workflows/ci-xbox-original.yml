@@ -35,70 +35,28 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Setup Dependencies Linux
-        if: runner.os == 'Linux'
-        run: |
-          nxdk_dependencies=(
-            "bison"
-            "build-essential"
-            "clang"
-            "cmake"
-            "flex"
-            "git"
-            "lld"
-            "llvm"
-            "nasm"
-          )
-          sunshine_dependencies=(
-            "patch"
-            "libglx-mesa0"  # OpenGL over X11 with Mesa's software renderer.
-            "libusb-1.0-0"  # Shared library used by the xemu binary.
-            "xvfb"  # Virtual display for xemu. Also installs xauth.
-          )
-          dependencies=("${nxdk_dependencies[@]}" "${sunshine_dependencies[@]}")
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y "${dependencies[@]}"
-
-      - name: Setup Dependencies macOS
-        if: runner.os == 'macOS'
-        run: |
-          nxdk_dependencies=(
-            "cmake"
-            "coreutils"
-            "lld"
-            "llvm"
-            "nasm"
-          )
-          sunshine_dependencies=(
-          )
-          dependencies=("${nxdk_dependencies[@]}" "${sunshine_dependencies[@]}")
-          brew install "${dependencies[@]}"
-          echo "$(brew --prefix llvm)/bin" >> "${GITHUB_PATH}"
-
-      - name: Setup Dependencies Windows
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
+      - name: Setup XBDK
+        uses: XbFoundry/xbdk@e9baad72b389e9c35c82e86c78749ba1a87cd3c6
         with:
-          msystem: UCRT64
-          update: true
           install: >-
-            bison
+            ffmpeg
+            googletest
+            jitterentropy
+            libusbohci
+            lwip
+            openssl
+            sdl
+            sdl_image
+            sdl_ttf
+            zlib
+          msys2-install: >-
             diffutils
-            flex
-            git
-            make
-            patch
-            perl
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-clang
-            mingw-w64-ucrt-x86_64-compiler-rt
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-lld
-            mingw-w64-ucrt-x86_64-llvm
-            mingw-w64-ucrt-x86_64-llvm-tools
             mingw-w64-ucrt-x86_64-make
             mingw-w64-ucrt-x86_64-mesa
-            mingw-w64-ucrt-x86_64-nasm
+
+      - name: Install Sunshine dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --no-install-recommends -y patch libglx-mesa0 libusb-1.0-0 xvfb
 
       - name: Setup xemu
         shell: bash

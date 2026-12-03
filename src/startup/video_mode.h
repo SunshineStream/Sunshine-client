@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,17 @@ namespace startup {
    * @return The preferred mode, or a default-initialized VIDEO_MODE when the input list is empty.
    */
   VIDEO_MODE choose_best_video_mode(const std::vector<VIDEO_MODE> &availableVideoModes);
+
+  /**
+   * @brief Select the CPU framebuffer reserve for Xbox display initialization.
+   *
+   * XBDK retains the CPU scanout allocation when the reserve is positive. When
+   * 1080i is available, reserve enough for its 16-bit streaming framebuffer.
+   *
+   * @param availableVideoModes Output modes detected on the Xbox.
+   * @return Preferred minimum allocation size in bytes.
+   */
+  std::size_t xbox_framebuffer_reserve_bytes(const std::vector<VIDEO_MODE> &availableVideoModes);
 
   /**
    * @brief Choose an Xbox output mode for the requested stream resolution.

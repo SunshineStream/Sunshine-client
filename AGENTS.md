@@ -7,7 +7,7 @@ If that file is unavailable, report that the shared global instructions could no
 
 ## Repository boundaries
 
-This repository is the Sunshine client for desktop, mobile and original Xbox. The Xbox build uses nxdk,
+This repository is the Sunshine client for desktop, mobile and original Xbox. The Xbox build uses XBDK,
 and all client builds use SDL and FFmpeg. Use the adjacent Sunshine host checkout as a reference when
 relevant. Keep changes in this checkout unless the task explicitly includes another repository.
 
@@ -25,7 +25,7 @@ Prefix local build directories with `cmake-build-`. The Windows SDL client uses 
 builds for Xbox and its native tests use MinGW Makefiles. Xbox cross-builds use Unix Makefiles on every
 platform.
 
-The normal top-level configure uses the host toolchain and delegates Xbox compilation to an nxdk child
+The normal top-level configure uses the host toolchain and delegates Xbox compilation to an XBDK child
 build. Use `CMakePresets.json` and the README's build instructions; keep the Xbox toolchain separate from
 host-native tests. The Windows release build uses `cmake-build-release-ucrt64`. Linux and macOS use
 `cmake-build-release`. The build writes the release ISO to `xbox/Sunshine.iso` and the packaged

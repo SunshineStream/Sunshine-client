@@ -20,6 +20,8 @@
 #ifdef NXDK
   // nxdk includes
   #include <hal/debug.h>
+  #include <nxdk/entropy.h>
+  #include <nxdk/jitterentropy.h>
   #include <windows.h>  // NOSONAR(cpp:S3806) nxdk requires lowercase header names
 #else
   #include <SDL3/SDL_main.h>
@@ -37,6 +39,10 @@
 #include "src/startup/memory_stats.h"
 #include "src/startup/video_mode.h"
 #include "src/ui/shell_screen.h"
+
+#ifdef NXDK
+  #include "src/platform/usb_input.h"
+#endif
 
 namespace {
 
@@ -245,11 +251,20 @@ namespace {
 /**
  * @brief Initialize the client runtime and enter the main shell loop.
  *
+ * On Xbox, request CPU framebuffer retention before configuring the display.
+ *
  * @param argc Number of command-line arguments.
  * @param argv Command-line arguments.
  * @return Process exit code.
  */
 int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
+#ifdef NXDK
+  // OpenSSL requests seed bytes lazily through the SDK's getentropy().
+  if (nxSetEntropySource(nxJitterEntropy) != 0) {
+    std::fputs("Failed to register Xbox entropy source\n", stderr);
+    return 1;
+  }
+#endif
 #if defined(SUNSHINE_NATIVE_CLIENT) && !defined(_WIN32)
   // A host can close a TCP connection while OpenSSL is writing to it.
   std::signal(SIGPIPE, SIG_IGN);
@@ -313,11 +328,16 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
     (std::string("About to call XVideoSetMode with ") + std::to_string(bestVideoMode.width) + "x" + std::to_string(bestVideoMode.height) + ", bpp=" + std::to_string(bestVideoMode.bpp) + ", refresh=" + std::to_string(bestVideoMode.refresh)).c_str()
   );
 
+  // Keep CPU scanout separate from GPU surfaces that can survive mode changes in xemu's VRAM cache.
+  XVideoSetFramebufferReserve(startup::xbox_framebuffer_reserve_bytes(videoModeSelection.availableVideoModes));
   const BOOL setVideoModeResult = XVideoSetMode(bestVideoMode.width, bestVideoMode.height, bestVideoMode.bpp, bestVideoMode.refresh);
   debug_print_startup_checkpoint(setVideoModeResult ? "Returned from XVideoSetMode successfully" : "XVideoSetMode returned failure");
 
   // Window surfaces must stay independent of the renderer and of pbkit.
   SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+  if (!input::register_xbox_usb_input()) {
+    return report_startup_failure("sdl", "SDL initialized USB before Sunshine registered its input callbacks");
+  }
   debug_print_startup_checkpoint("About to call SDL_Init");
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
     return report_startup_failure("sdl", std::string("SDL_Init failed: ") + SDL_GetError());

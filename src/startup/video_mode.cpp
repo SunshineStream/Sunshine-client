@@ -9,6 +9,7 @@
 #include "src/logging/logger.h"
 
 // standard includes
+#include <algorithm>
 #include <array>
 
 #ifdef SUNSHINE_NATIVE_CLIENT
@@ -104,6 +105,12 @@ namespace startup {
     }
 
     return bestVideoMode;
+  }
+
+  std::size_t xbox_framebuffer_reserve_bytes(const std::vector<VIDEO_MODE> &availableVideoModes) {
+    constexpr std::size_t hdScanoutBytes = 1920 * 1080 * 2;
+    // A one-byte minimum enables retention while leaving XBDK to size the allocation for the active mode.
+    return std::any_of(availableVideoModes.begin(), availableVideoModes.end(), is_1080i_mode) ? hdScanoutBytes : 1;
   }
 
   VIDEO_MODE choose_stream_output_mode(VIDEO_MODE streamVideoMode, const VIDEO_MODE &shellVideoMode) {

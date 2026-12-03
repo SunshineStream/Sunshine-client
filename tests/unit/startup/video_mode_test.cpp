@@ -60,6 +60,21 @@ namespace {
     EXPECT_EQ(bestVideoMode.refresh, 60);
   }
 
+  /** @brief Detect 1080i support even when the shell initially uses 720p. */
+  TEST(VideoModeTest, Reserves16BitScanoutSpaceWhen1080iIsAvailable) {
+    const std::vector<VIDEO_MODE> availableVideoModes = {{1280, 720, 32, 60}, {1920, 1080, 32, 60}};
+
+    EXPECT_EQ(startup::xbox_framebuffer_reserve_bytes(availableVideoModes), 1920U * 1080U * 2U);
+  }
+
+  /** @brief Enable retention at the active mode size without a 1080i output. */
+  TEST(VideoModeTest, RetainsCurrentScanoutSizeWithout1080i) {
+    const std::vector<VIDEO_MODE> availableVideoModes = {{640, 480, 32, 60}, {1280, 720, 32, 60}};
+
+    EXPECT_EQ(startup::xbox_framebuffer_reserve_bytes(availableVideoModes), 1U);
+    EXPECT_EQ(startup::xbox_framebuffer_reserve_bytes({}), 1U);
+  }
+
   /** @brief Native 1080i uses a smaller framebuffer at the requested resolution. */
   TEST(VideoModeTest, Uses16BitScanoutFor1080i) {
     const VIDEO_MODE stream {1920, 1080, 32, 60};

@@ -1,0 +1,7 @@
+Vegur Regular by Sora Sagano (dot colon).
+
+The author permits use, modification and redistribution without restriction or warranty.
+https://www.dotcolon.net/fonts/vegur/
+
+This is the same font previously shipped from XboxDev/nxdk's SDL_ttf sample.
+https://github.com/XboxDev/nxdk/blob/fafbe41b48fa00a31b79dd49ad1f86a30adcdd9e/samples/sdl_ttf/vegur-regular.ttf

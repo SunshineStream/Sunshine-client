@@ -1,5 +1,4 @@
-# Configure the host-native top-level build, bootstrap vendored nxdk prerequisites,
-# and delegate the Xbox target to an internal child configure that uses the stock nxdk toolchain.
+# Configure the host-native build and delegate Xbox compilation to the XBDK child project.
 
 cmake_minimum_required(VERSION 3.18)
 
@@ -58,14 +57,13 @@ endif()
 #
 option(BUILD_DOCS "Build documentation" ON)
 option(BUILD_TESTS "Build host-native unit tests" ON)
-option(BUILD_XBOX "Build the original Xbox client through an internal nxdk configure" OFF)
+option(BUILD_XBOX "Build the original Xbox client through an XBDK child build" OFF)
 # Honor callers and build caches created before BUILD_NATIVE_CLIENT was introduced.
 set(_native_client_default ON)
 if(DEFINED BUILD_CLIENT)
     set(_native_client_default "${BUILD_CLIENT}")
 endif()
 option(BUILD_NATIVE_CLIENT "Build the desktop or mobile client for the selected target" ${_native_client_default})
-option(SUNSHINE_FORCE_NXDK_DISTCLEAN "Force a fresh nxdk distclean during configure" OFF)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/sources.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/sunshine-dependencies.cmake")
@@ -93,15 +91,6 @@ if(BUILD_NATIVE_CLIENT)
 endif()
 
 if(BUILD_XBOX)
-    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/nxdk.cmake")
-
-    sunshine_resolve_nxdk_dir(source_nxdk_dir)
-    set(_nxdk_build_dir "${SUNSHINE_NXDK_BUILD_DIR}")
-    sunshine_stage_nxdk("${source_nxdk_dir}" "${_nxdk_build_dir}")
-    sunshine_prepare_nxdk("${_nxdk_build_dir}" "${_nxdk_build_dir}/.moonlight-bootstrap")
-    sunshine_add_xbox_build(
-            NXDK_DIR "${_nxdk_build_dir}"
-            SOURCE_NXDK_DIR "${source_nxdk_dir}"
-            BINARY_DIR "${CMAKE_BINARY_DIR}/xbox"
-    )
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xbdk.cmake")
+    sunshine_add_xbox_build("${CMAKE_BINARY_DIR}/xbox")
 endif()

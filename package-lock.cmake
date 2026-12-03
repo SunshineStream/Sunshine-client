@@ -24,25 +24,10 @@ endfunction()
 # renovate: datasource=github-releases depName=LizardByte/build-deps versioning=semver
 set(SUNSHINE_BUILD_DEPS_TAG v2026.1017.131201)
 
-# FFmpeg, cross-compiled with its upstream configure script.
+# FFmpeg for mobile and TV SDK builds.
 # renovate: datasource=github-tags depName=FFmpeg/FFmpeg versioning=semver-coerced
 # extractVersion=^n(?<version>\d+\.\d+(?:\.\d+)?)$
 set(FFMPEG_VERSION 9.1)
-set(FFMPEG_NXDK_PATCH "${CMAKE_CURRENT_LIST_DIR}/src/_nxdk_compat/ffmpeg/ffmpeg-nxdk.patch")
-_sunshine_patched_source_dir(FFMPEG_XBOX_SOURCE_DIR ffmpeg "${FFMPEG_VERSION}" "${FFMPEG_NXDK_PATCH}")
-sunshine_declare_source_package(ffmpeg
-        NAME ffmpeg
-        VERSION ${FFMPEG_VERSION}
-        GIT_REPOSITORY https://github.com/FFmpeg/FFmpeg.git
-        GIT_TAG n${FFMPEG_VERSION}
-        GIT_SHALLOW TRUE
-        SOURCE_DIR "${FFMPEG_XBOX_SOURCE_DIR}"
-        # Preserve LF endings in the upstream shell scripts on Windows.
-        GIT_CONFIG core.autocrlf=false
-        UPDATE_DISCONNECTED YES
-        PATCHES "${FFMPEG_NXDK_PATCH}"
-        NO_CACHE YES
-)
 
 # Software AV1 decoding for mobile and TV SDK builds.
 # renovate: datasource=github-tags depName=videolan/dav1d
@@ -58,43 +43,16 @@ sunshine_declare_source_package(lucide
         GIT_TAG ${LUCIDE_VERSION}
 )
 
-# Xbox SDL3 port, with its pinned SDL and xgu submodules.
-# renovate: datasource=git-refs depName=Ryzee119/nxdk-sdl3
-# ref=master
-set(NXDK_SDL3_COMMIT 62455b72ac80d318961c05c1230ffcb471e9f2d4)
-set(NXDK_SDL3_PATCH "${CMAKE_CURRENT_LIST_DIR}/src/_nxdk_compat/nxdk-sdl3.patch")
-_sunshine_patched_source_dir(NXDK_SDL3_SOURCE_DIR nxdk_sdl3 "${NXDK_SDL3_COMMIT}" "${NXDK_SDL3_PATCH}")
-sunshine_declare_source_package(nxdk_sdl3
-        NAME nxdk_sdl3
-        GIT_REPOSITORY https://github.com/Ryzee119/nxdk-sdl3.git
-        GIT_TAG ${NXDK_SDL3_COMMIT}
-        SOURCE_DIR "${NXDK_SDL3_SOURCE_DIR}"
-        GIT_CONFIG core.autocrlf=false
-        UPDATE_DISCONNECTED YES
-        PATCHES "${NXDK_SDL3_PATCH}"
-        NO_CACHE YES
-)
-
 # OpenSSL
 # renovate: datasource=github-tags depName=openssl/openssl
 # versioning=regex:^openssl-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
 set(OPENSSL_TAG openssl-4.1.0)
 string(REGEX REPLACE "^openssl-" "" OPENSSL_VERSION "${OPENSSL_TAG}")
-set(OPENSSL_XBOX_SOURCE_OPTIONS)
-if(SUNSHINE_BUILD_KIND STREQUAL "XBOX")
-    set(OPENSSL_NXDK_PATCH "${CMAKE_CURRENT_LIST_DIR}/src/_nxdk_compat/openssl-nxdk.patch")
-    _sunshine_patched_source_dir(OPENSSL_XBOX_SOURCE_DIR openssl "${OPENSSL_VERSION}" "${OPENSSL_NXDK_PATCH}")
-    set(OPENSSL_XBOX_SOURCE_OPTIONS
-            SOURCE_DIR "${OPENSSL_XBOX_SOURCE_DIR}"
-            PATCHES "${OPENSSL_NXDK_PATCH}"
-            NO_CACHE YES)
-endif()
 sunshine_declare_source_package(openssl
         NAME openssl
         TLS_VERIFY TRUE
         # The source snapshot omits the upstream test submodules.
         URL https://github.com/openssl/openssl/archive/refs/tags/${OPENSSL_TAG}.tar.gz
-        ${OPENSSL_XBOX_SOURCE_OPTIONS}
 )
 
 # SDL3_image
