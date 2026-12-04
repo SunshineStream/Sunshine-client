@@ -557,6 +557,54 @@ TEST_F(PvideoPresenterTest, ReleasesGpuResourcesWhenOverlayCompositionFails) {
   EXPECT_FALSE(presenter.active());
 }
 
+/** @brief Retire inherited buffer-use flags before rewriting the overlay descriptors. */
+TEST_F(PvideoPresenterTest, ReclaimsAnInheritedOverlay) {
+  VIDEOREG(CRTC_START) = CPU_FRAMEBUFFER;
+  VIDEOREG(VIDEO_BUFFER) = 0x10;
+  VIDEOREG(VIDEO_ADDRESS) = 0x20000;
+  streaming::PvideoPresenter presenter;
+  std::string error;
+  ASSERT_TRUE(presenter.present(frame(), destination(), &error)) << error;
+  EXPECT_GE(hardware().gpuVblank.count, 2U);
+  EXPECT_NE(VIDEOREG(VIDEO_ADDRESS), 0x20000U);
+  EXPECT_TRUE(presenter.reset());
+  EXPECT_EQ(VIDEOREG(VIDEO_BUFFER), 0U);
+  EXPECT_EQ(VIDEOREG(CRTC_START), CPU_FRAMEBUFFER);
+}
+
+/** @brief Preserve the CPU page and old DMA descriptor when the inherited overlay cannot retire. */
+TEST_F(PvideoPresenterTest, FallsBackWhenAnInheritedOverlayCannotRetire) {
+  VIDEOREG(CRTC_START) = CPU_FRAMEBUFFER;
+  VIDEOREG(VIDEO_BUFFER) = 1;
+  VIDEOREG(VIDEO_ADDRESS) = 0x20000;
+  hardware().gpuVblank.resumeTick = 51;
+  streaming::PvideoPresenter presenter;
+  std::string error;
+  EXPECT_FALSE(presenter.present(frame(), destination(), &error));
+  EXPECT_EQ(error, "Timed out retiring the previous GPU overlay");
+  EXPECT_EQ(hardware().ticks, 50U);
+  EXPECT_EQ(VIDEOREG(VIDEO_ADDRESS), 0x20000U);
+  EXPECT_EQ(VIDEOREG(CRTC_START), CPU_FRAMEBUFFER);
+  EXPECT_TRUE(hardware().allocations.empty());
+}
+
+/** @brief Protect another live presenter until it releases ownership. */
+TEST_F(PvideoPresenterTest, RejectsASecondLivePresenter) {
+  streaming::PvideoPresenter first;
+  streaming::PvideoPresenter second;
+  std::string error;
+  ASSERT_TRUE(first.present(frame(), destination(), &error)) << error;
+  const auto address = VIDEOREG(VIDEO_ADDRESS);
+  EXPECT_FALSE(second.present(frame(), destination(), &error));
+  EXPECT_EQ(error, "Another owner is using the GPU overlay");
+  EXPECT_EQ(VIDEOREG(VIDEO_BUFFER), 1U);
+  EXPECT_EQ(VIDEOREG(VIDEO_ADDRESS), address);
+  EXPECT_EQ(hardware().initializations, 1);
+  EXPECT_EQ(hardware().shutdowns, 0);
+  ASSERT_TRUE(first.reset());
+  EXPECT_TRUE(second.present(frame(), destination(), &error)) << error;
+}
+
 /** @brief Reuse a buffer as soon as its submission has crossed vblank. */
 TEST_F(PvideoPresenterTest, SkipsWaitingWhenVblankHasAlreadyRetiredThePreviousBuffer) {
   streaming::PvideoPresenter presenter;

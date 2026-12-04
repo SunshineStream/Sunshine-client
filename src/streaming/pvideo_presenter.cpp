@@ -35,6 +35,7 @@ namespace {
   constexpr std::uint32_t CRTC_START = 0x600800;  ///< Physical address of the scanout background.
   constexpr std::uint32_t VIDEO_BUFFER = 0x8700;  ///< Overlay buffer submission register.
   constexpr std::uint32_t VIDEO_STOP = 0x8704;  ///< Normal overlay stop register.
+  constexpr std::uint32_t VIDEO_BUFFER_IN_USE = 0x11U;  ///< Use flags for the two overlay banks.
   constexpr std::array<std::uint8_t, 4> CRTC_REGISTERS {31, 82, 32, 27};  ///< VGA controls changed by pb_init but not restored by pb_kill.
 
   /** @brief Keep DMA storage resident and disable overlays after synchronization fails. */
@@ -50,6 +51,15 @@ namespace {
   OverlayQuarantine &overlay_quarantine() {
     static OverlayQuarantine quarantine;
     return quarantine;
+  }
+
+  /**
+   * @brief Track the live presenter separately from the hardware's buffer-use flags.
+   * @return Owner slot accessed only by the presentation thread.
+   */
+  streaming::PvideoPresenter *&overlay_owner() {
+    static streaming::PvideoPresenter *owner = nullptr;
+    return owner;
   }
 
   /**
@@ -70,6 +80,16 @@ namespace {
       Sleep(1);
     }
     return true;
+  }
+
+  /**
+   * @brief Stop the overlay and wait for the display to retire the request.
+   * @return True after a vblank with neither bank in use.
+   */
+  bool stop_overlay() {
+    VIDEOREG(VIDEO_STOP) = 1;
+    VIDEOREG(VIDEO_BUFFER) = 0;
+    return wait_for_scanout_after(pb_get_vbl_counter()) && (VIDEOREG(VIDEO_BUFFER) & VIDEO_BUFFER_IN_USE) == 0;
   }
 
   /**
@@ -177,6 +197,12 @@ namespace streaming {
       return false;
     }
     surfaceActive_ = true;
+    // The dashboard or an earlier title can leave a bank marked in use. Once
+    // pbkit provides vblank, retire it before modifying the DMA descriptors.
+    if ((VIDEOREG(VIDEO_BUFFER) & VIDEO_BUFFER_IN_USE) != 0 && !stop_overlay()) {
+      *error = "Timed out retiring the previous GPU overlay";
+      return false;
+    }
     if (pb_back_buffer_pitch() != static_cast<unsigned int>(pitch)) {
       *error = "GPU scanout pitch does not match the active display mode";
       return false;
@@ -194,9 +220,7 @@ namespace streaming {
   bool PvideoPresenter::reset() {
     bool synchronized = true;
     if (active_) {
-      VIDEOREG(VIDEO_STOP) = 1;
-      VIDEOREG(VIDEO_BUFFER) = 0;
-      synchronized = wait_for_scanout_after(pb_get_vbl_counter());
+      synchronized = stop_overlay();
       if (!synchronized) {
         auto &quarantine = overlay_quarantine();
         quarantine.disabled = true;
@@ -235,6 +259,9 @@ namespace streaming {
       XVideoSetVideoEnable(true);
       scanoutStateSaved_ = false;
     }
+    if (overlay_owner() == this) {
+      overlay_owner() = nullptr;
+    }
     active_ = false;
     bufferSize_ = 0;
     bufferReuseVblank_ = 0;
@@ -247,10 +274,11 @@ namespace streaming {
       failure = "GPU overlay teardown timed out";
       return;
     }
-    if ((VIDEOREG(VIDEO_BUFFER) & 0x11U) != 0) {
+    if (overlay_owner() != nullptr) {
       failure = "Another owner is using the GPU overlay";
       return;
     }
+    overlay_owner() = this;
     if (!initialize_scanout_surface(&failure)) {
       return;
     }
