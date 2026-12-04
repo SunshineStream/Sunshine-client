@@ -5593,6 +5593,9 @@ namespace {
   /**
    * @brief Initialize the SDL renderer, fonts, caches, and controller used by the shell.
    *
+   * On Xbox the shell uses SDL's software renderer to avoid XGU geometry corruption on
+   * physical consoles. The streaming session selects its own video presentation path.
+   *
    * Preserve an existing connected controller reference across render-resource initialization.
    *
    * @param window SDL window hosting the interactive shell.
@@ -5614,15 +5617,7 @@ namespace {
     }
     resources->ttfInitialized = true;
 
-#ifdef NXDK
-    // The Xbox renderer excludes 720-pixel SD modes and needs several scanout buffers at 1080i.
-    if (videoMode.width != 720 && videoMode.height < 1080) {
-      resources->renderer = SDL_CreateRenderer(window, "nxdk_xgu");
-      if (resources->renderer == nullptr) {
-        logging::warn("sdl", std::string("Xbox renderer unavailable; using software: ") + SDL_GetError());
-      }
-    }
-#else
+#ifndef NXDK
     resources->renderer = SDL_CreateRenderer(window, nullptr);
 #endif
     if (resources->renderer == nullptr) {
