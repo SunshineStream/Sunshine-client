@@ -24,7 +24,9 @@ namespace streaming {
    * @brief Main-thread-only Xbox NV2A YUV overlay presenter with a configurable spare buffer.
    *
    * Supports progressive limited-range BT.601/BT.709 YUV420 with a compatible
-   * 16-bit or 32-bit output mode. Callers select software presentation when present()
+   * 16-bit or 32-bit output mode. An instance holds exclusive ownership from setup
+   * through reset and retires any inherited hardware request before managing new
+   * buffers. Callers select software presentation when present()
    * returns false. Successful register submission does not verify the image
    * displayed by the emulator or console.
    *
@@ -87,7 +89,7 @@ namespace streaming {
 
   private:
     /**
-     * @brief Prepare a black GPU background while the current CPU framebuffer remains visible.
+     * @brief Retire inherited overlay DMA and prepare a black GPU background behind the CPU page.
      *
      * @param error Receives an initialization or GPU completion failure.
      * @return True after the background clear has completed.
