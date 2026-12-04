@@ -20,9 +20,9 @@
 The Sunshine client streams games from your Sunshine host. Select a PC to pair or open its app
 library. Use a controller, keyboard, or touch navigation where the client supports it.
 
-Upgrades from Moonlight reuse existing Windows, macOS, standalone Linux and original Xbox save data.
-Android, iOS, tvOS and Flatpak builds use new app identifiers and need to pair again if you used an
-earlier client under the Moonlight name.
+The client stores its settings in `sunshine-config.toml`, saved hosts in `sunshine-hosts.tsv`, and
+logs in `sunshine.log`. Desktop and mobile builds use the `SunshineStream/Sunshine` per-user data
+directory. The original Xbox uses Sunshine's title ID `53554E53` and saves in `E:\UDATA\53554E53\`.
 
 - [Desktop](#desktop) (Windows, Linux, and macOS)
 - [Android](#android) (phones and Android TV)
@@ -116,6 +116,12 @@ for Xcode setup, development signing, and simulator builds.
 ![Sunshine host browser in xemu](./docs/images/screenshots/xbox-hosts.png)
 
 </details>
+
+The Xbox ZIP and ISO include a standalone 128×128 Xbox-format `TitleImage.xbx` and dashboard
+artwork. Keep `_resources/artwork/` beside `default.xbe` when installing to the hard drive.
+Artwork-enabled XBMC views can pick up `poster.jpg`, `icon.png`, and `fanart-blur.jpg` there.
+XBMC-Emustation's Programs view also uses `default.tbn` for the cover and `fanart.jpg` for the
+background beside the executable.
 
 The interface takes its compact navigation and PC cards from Moonlight Qt, with a library designed
 for a controller and a television. Select a PC to pair or open its apps. Game covers have separate
@@ -291,7 +297,7 @@ Performance Stats is disabled.
    ```
 
 2. Follow the [XBDK installation instructions](https://github.com/XbFoundry/xbdk#install-and-use-the-sdk)
-   to install the host tools and set up the Xbox package repository. Use CMake 3.24 or newer.
+   to install the host tools and set up the Xbox package repository. Install CMake 3.24 or newer.
    On Windows, use an MSYS2 UCRT64 shell and install
    Sunshine's additional build tools.
 
@@ -307,6 +313,7 @@ Performance Stats is disabled.
    xbdk-activate
    ```
 
+   Use an XBDK package with [title ID support](https://github.com/XbFoundry/xbdk/pull/50).
    Add `googletest` to the install command to build the Xbox test ISO with `--xbox-coverage`.
    On Linux and macOS, ensure `patch` is available for Sunshine's Xbox adapters. Documentation builds also need Doxygen, Graphviz and Node.js.
 

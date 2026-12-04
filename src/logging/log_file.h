@@ -27,7 +27,7 @@ namespace logging {
   /**
    * @brief Return the default path used for persisted log output.
    *
-   * @return Default log file path.
+   * @return Path to `sunshine.log` in the client data directory.
    */
   std::string default_log_file_path();
 

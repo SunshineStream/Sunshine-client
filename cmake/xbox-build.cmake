@@ -7,6 +7,8 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/sunshine-dependencies.cmake")
 # metadata
 #
 set(XBE_TITLE Sunshine)
+# "SUNS" as a 32-bit title ID. Xbox saves are keyed by this value, so keep it stable.
+set(XBE_TITLE_ID 0x53554E53)
 set(XBOX_XBE_DIR "${CMAKE_CURRENT_BINARY_DIR}/xbe")
 set(XBOX_ISO_NAME "Sunshine.iso")
 if(SUNSHINE_SCREENSHOT_DEMO)
@@ -105,6 +107,14 @@ if(BUILD_DOCS)
     dockle_add_docs(docs TARGETS api)
 endif()
 
+# Stage dashboard artwork beside default.xbe, outside the client's own assets.
+set(_dashboard_artwork "${CMAKE_SOURCE_DIR}/packaging/xbox")
+set(_dashboard_artwork_stage "${XBOX_XBE_DIR}/_resources/artwork")
+set(_xbox_cover "${_dashboard_artwork}/poster.jpg")
+set(_xbox_icon "${_dashboard_artwork}/icon.png")
+set(_xbox_fanart "${_dashboard_artwork}/fanart-blur.jpg")
+set(_xbox_title_image "${_dashboard_artwork}/TitleImage.xbx")
+
 # Include the asset list so removals also restage the disc and rebuild the ISO.
 file(GLOB_RECURSE _xbox_assets LIST_DIRECTORIES FALSE CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/*")
 set(_asset_manifest "${CMAKE_CURRENT_BINARY_DIR}/xbox-assets.txt")
@@ -113,19 +123,33 @@ ${_xbox_assets}
 ")
 set(_asset_stamp "${XBOX_XBE_DIR}/assets/licenses/lucide.txt")
 add_custom_command(OUTPUT "${_asset_stamp}"
+        BYPRODUCTS "${XBOX_XBE_DIR}/TitleImage.xbx" "${XBOX_XBE_DIR}/default.tbn" "${XBOX_XBE_DIR}/fanart.jpg"
+            "${_dashboard_artwork_stage}/poster.jpg" "${_dashboard_artwork_stage}/icon.png"
+            "${_dashboard_artwork_stage}/fanart.jpg" "${_dashboard_artwork_stage}/fanart-blur.jpg"
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${XBOX_XBE_DIR}/assets"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${XBOX_XBE_DIR}/assets"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_dashboard_artwork_stage}"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${_xbox_cover}" "${_xbox_icon}" "${_xbox_fanart}"
+            "${_dashboard_artwork_stage}"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${_xbox_title_image}" "${XBOX_XBE_DIR}/TitleImage.xbx"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${_xbox_cover}" "${XBOX_XBE_DIR}/default.tbn"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${_xbox_fanart}" "${XBOX_XBE_DIR}/fanart.jpg"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${_xbox_fanart}" "${_dashboard_artwork_stage}/fanart.jpg"
         COMMAND "${CMAKE_COMMAND}"
             "-DLUCIDE_SOURCE_DIR=${SUNSHINE_LUCIDE_SOURCE_DIR}"
             "-DLUCIDE_ASSET_DIR=${XBOX_XBE_DIR}/assets"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/stage-lucide.cmake"
         DEPENDS "${_asset_manifest}" ${_xbox_assets}
+            "${_xbox_cover}" "${_xbox_icon}" "${_xbox_fanart}" "${_xbox_title_image}"
+            "${CMAKE_CURRENT_LIST_FILE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/stage-lucide.cmake"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/remove-legacy-brand-assets.cmake"
         COMMENT "Stage Sunshine assets for Original Xbox"
         VERBATIM
 )
-xbdk_add_iso(sunshine_xbox ALL TARGET sunshine_xbox_executable TITLE "${XBE_TITLE}"
+
+xbdk_add_iso(sunshine_xbox ALL TARGET sunshine_xbox_executable
+        TITLE "${XBE_TITLE}" TITLE_ID "${XBE_TITLE_ID}"
         OUTPUT "${XBOX_ISO}" STAGING_DIR "${XBOX_XBE_DIR}" DEPENDS "${_asset_stamp}")
 
 if(SUNSHINE_BUILD_XBOX_TESTS)

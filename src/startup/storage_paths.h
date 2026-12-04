@@ -25,7 +25,8 @@ namespace startup {
    * @brief Return the default storage path for a file or directory under Sunshine-managed storage.
    *
    * On nxdk builds this prefixes the supplied entry with the title-scoped save root.
-   * Portable clients use SDL's per-user data directory. Host-side unit tests use relative paths.
+   * SDL clients use the Sunshine app directory within SDL's per-user data directory.
+   * Host-side unit tests use relative paths.
    *
    * @param entryName File or directory name stored under the Sunshine data root.
    * @return Fully qualified storage path, or the original entry name on host-native builds.

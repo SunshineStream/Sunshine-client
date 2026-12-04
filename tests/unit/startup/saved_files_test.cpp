@@ -28,9 +28,9 @@ namespace {
   protected:
     std::string testDirectory = test_support::scratch_path("saved-files-test");
     std::string pairingDirectory = test_support::join_path(testDirectory, "pairing");
-    std::string hostStoragePath = test_support::join_path(testDirectory, "moonlight-hosts.tsv");
-    std::string settingsFilePath = test_support::join_path(testDirectory, "moonlight.toml");
-    std::string logFilePath = test_support::join_path(testDirectory, "moonlight.log");
+    std::string hostStoragePath = test_support::join_path(testDirectory, "sunshine-hosts.tsv");  ///< Saved host list fixture.
+    std::string settingsFilePath = test_support::join_path(testDirectory, "sunshine-config.toml");  ///< Client settings fixture.
+    std::string logFilePath = test_support::join_path(testDirectory, "sunshine.log");  ///< Runtime log fixture.
     std::string pairingUniqueIdPath = test_support::join_path(pairingDirectory, "uniqueid.dat");
     std::string pairingCertificatePath = test_support::join_path(pairingDirectory, "client.pem");
     std::string pairingKeyPath = test_support::join_path(pairingDirectory, "key.pem");
@@ -71,6 +71,9 @@ namespace {
     }
   };
 
+  /**
+   * @brief List existing Sunshine save files in display-name order.
+   */
   TEST_F(SavedFilesTest, ListsSunshineManagedFilesThatExistOnDisk) {
     write_file_bytes(hostStoragePath, {'h', 'o', 's', 't'});
     write_file_bytes(settingsFilePath, {'s', 'e', 't'});
@@ -85,12 +88,12 @@ namespace {
     EXPECT_TRUE(result.warnings.empty());
     ASSERT_EQ(result.files.size(), 7U);
     EXPECT_EQ(result.files[0].displayName, test_support::join_path("cover-art-cache", "cover-101.bin"));
-    EXPECT_EQ(result.files[1].displayName, "moonlight-hosts.tsv");
-    EXPECT_EQ(result.files[2].displayName, "moonlight.log");
-    EXPECT_EQ(result.files[3].displayName, "moonlight.toml");
-    EXPECT_EQ(result.files[4].displayName, test_support::join_path("pairing", "client.pem"));
-    EXPECT_EQ(result.files[5].displayName, test_support::join_path("pairing", "key.pem"));
-    EXPECT_EQ(result.files[6].displayName, test_support::join_path("pairing", "uniqueid.dat"));
+    EXPECT_EQ(result.files[1].displayName, test_support::join_path("pairing", "client.pem"));
+    EXPECT_EQ(result.files[2].displayName, test_support::join_path("pairing", "key.pem"));
+    EXPECT_EQ(result.files[3].displayName, test_support::join_path("pairing", "uniqueid.dat"));
+    EXPECT_EQ(result.files[4].displayName, "sunshine-config.toml");
+    EXPECT_EQ(result.files[5].displayName, "sunshine-hosts.tsv");
+    EXPECT_EQ(result.files[6].displayName, "sunshine.log");
   }
 
   TEST_F(SavedFilesTest, DeletesManagedSavedFiles) {
@@ -134,6 +137,9 @@ namespace {
     EXPECT_TRUE(result.files.empty());
   }
 
+  /**
+   * @brief Include nested art and list a file once when it has multiple configured uses.
+   */
   TEST_F(SavedFilesTest, ListsNestedCoverArtFilesAndDeduplicatesRepeatedPaths) {
     write_file_bytes(hostStoragePath, {'h', 'o', 's', 't'});
     write_file_bytes(nestedCoverArtFilePath, {0x89, 0x50, 0x4E, 0x47});
@@ -146,7 +152,7 @@ namespace {
     EXPECT_TRUE(result.warnings.empty());
     ASSERT_EQ(result.files.size(), 2U);
     EXPECT_EQ(result.files[0].displayName, test_support::join_path("cover-art-cache", "cover-202.bin"));
-    EXPECT_EQ(result.files[1].displayName, "moonlight-hosts.tsv");
+    EXPECT_EQ(result.files[1].displayName, "sunshine-hosts.tsv");
   }
 
   TEST_F(SavedFilesTest, RejectsEmptyPathsAndAllowsMissingManagedFilesToBeDeleted) {

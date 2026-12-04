@@ -29,7 +29,7 @@ namespace {
 namespace logging {
 
   std::string default_log_file_path() {
-    return startup::default_storage_path("moonlight.log");
+    return startup::default_storage_path("sunshine.log");
   }
 
   bool reset_log_file(const std::string &filePath, std::string *errorMessage) {

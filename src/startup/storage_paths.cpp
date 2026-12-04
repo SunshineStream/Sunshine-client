@@ -47,12 +47,11 @@ namespace startup {
 
   std::string default_storage_path(std::string_view entryName) {
 #ifdef SUNSHINE_NATIVE_CLIENT
-    // Keep the original SDL directory so existing installations can still read their settings and pairing identity.
     static const auto root = [] {
   #ifdef SUNSHINE_SCREENSHOT_DEMO
       const char *appDirectory = "SunshineDocsDemo";
   #else
-      const char *appDirectory = "Moonlight";
+      const char *appDirectory = "Sunshine";
   #endif
       char *path = SDL_GetPrefPath("SunshineStream", appDirectory);
       std::string result = path == nullptr ? "" : path;

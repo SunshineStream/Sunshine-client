@@ -7,6 +7,7 @@
 
 // standard includes
 #include <cstdio>
+#include <fstream>
 #include <string>
 #include <string_view>
 
@@ -62,6 +63,7 @@ namespace {
     EXPECT_TRUE(reloaded.warnings.empty());
   }
 
+  /** @brief Save settings with a Sunshine client heading and verify that the TOML round-trips. */
   TEST_F(SettingsStorageTest, SavesAndLoadsTomlSettings) {
     const app::AppSettings savedSettings {
       logging::LogLevel::debug,
@@ -79,6 +81,16 @@ namespace {
 
     const app::SaveAppSettingsResult saveResult = app::save_app_settings(savedSettings, settingsPath);
     ASSERT_TRUE(saveResult.success) << saveResult.errorMessage;
+
+    std::ifstream settingsFile(settingsPath);
+    ASSERT_TRUE(settingsFile.is_open());
+    std::string line;
+    std::getline(settingsFile, line);
+    EXPECT_EQ(line, "# Sunshine client settings");
+    std::getline(settingsFile, line);
+    EXPECT_TRUE(line.empty());
+    std::getline(settingsFile, line);
+    EXPECT_EQ(line, "[logging]");
 
     const app::LoadAppSettingsResult loadResult = app::load_app_settings(settingsPath);
     EXPECT_TRUE(loadResult.fileFound);

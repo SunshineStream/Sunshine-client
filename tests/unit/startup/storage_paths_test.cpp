@@ -1,12 +1,26 @@
 /**
  * @file tests/unit/startup/storage_paths_test.cpp
- * @brief Verifies configured screenshot folders and the default save-data subdirectory.
+ * @brief Verifies default save filenames and screenshot paths.
  */
 // test header include
 #include "src/startup/storage_paths.h"
 
 // lib includes
 #include <lizardbyte/common/testing.h>
+
+// local includes
+#include "src/app/settings_storage.h"
+#include "src/logging/log_file.h"
+#include "src/startup/host_storage.h"
+
+/**
+ * @brief Default settings, hosts, and logs use Sunshine filenames under the save root.
+ */
+TEST(StoragePathsTest, UsesSunshineSaveFilenames) {
+  EXPECT_EQ(app::default_settings_path(), startup::default_storage_path("sunshine-config.toml"));
+  EXPECT_EQ(startup::default_host_storage_path(), startup::default_storage_path("sunshine-hosts.tsv"));
+  EXPECT_EQ(logging::default_log_file_path(), startup::default_storage_path("sunshine.log"));
+}
 
 /**
  * @brief Default screenshots live together under save data; custom Xbox and host separators are preserved.
