@@ -42,7 +42,7 @@ namespace {
 namespace startup {
 
   std::string default_host_storage_path() {
-    return default_storage_path("moonlight-hosts.tsv");
+    return default_storage_path("sunshine-hosts.tsv");
   }
 
   LoadSavedHostsResult load_saved_hosts(const std::string &filePath) {

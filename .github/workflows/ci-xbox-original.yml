@@ -86,7 +86,7 @@ jobs:
           trap 'rm -rf -- "${staging_dir}"' EXIT
 
           mkdir -p artifacts "${staging_dir}/Sunshine"
-          cp -R "${CMAKE_BUILD}/xbox/xbe/default.xbe" "${CMAKE_BUILD}/xbox/xbe/assets" "${staging_dir}/Sunshine/"
+          cp -R "${CMAKE_BUILD}/xbox/xbe/." "${staging_dir}/Sunshine/"
           cmake -E chdir "${staging_dir}" cmake -E tar cf \
             "${PWD}/artifacts/Sunshine-client-XboxOG.zip" --format=zip Sunshine
           cp "${CMAKE_BUILD}/xbox/Sunshine.iso" artifacts/Sunshine-client-XboxOG.iso

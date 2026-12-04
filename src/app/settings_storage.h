@@ -60,7 +60,7 @@ namespace app {
   /**
    * @brief Return the default path used for the persisted Sunshine settings file.
    *
-   * @return Default TOML settings file path.
+   * @return Path to `sunshine-config.toml` in the client data directory.
    */
   std::string default_settings_path();
 

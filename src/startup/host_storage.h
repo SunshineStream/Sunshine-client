@@ -33,7 +33,7 @@ namespace startup {
   /**
    * @brief Return the default path used for saved host storage.
    *
-   * @return Default saved-host storage path.
+   * @return Path to `sunshine-hosts.tsv` in the client data directory.
    */
   std::string default_host_storage_path();
 

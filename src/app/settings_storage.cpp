@@ -43,7 +43,7 @@ namespace {
   using namespace std::string_view_literals;
   using platform::append_error;
 
-  constexpr std::string_view SETTINGS_FILE_NAME = "moonlight.toml";  ///< Stable settings file name stored under the app data directory.
+  constexpr std::string_view SETTINGS_FILE_NAME = "sunshine-config.toml";  ///< Settings filename within the client data directory.
 
   /**
    * @brief Read an entire text stream into memory.
@@ -445,14 +445,12 @@ namespace {
   }
 
   /**
-   * @brief Serialize the saved settings, including the selected audio mode.
+   * @brief Serialize the saved settings as TOML with a Sunshine client heading.
    * @param settings Settings snapshot to serialize.
    * @return TOML text for the settings file.
    */
   std::string format_settings_toml(const app::AppSettings &settings) {
-    std::string content;
-    content += "# Sunshine Xbox OG user settings\n";
-    content += "# This file is safe to edit by hand.\n\n";
+    std::string content = "# Sunshine client settings\n\n";
     content += "[logging]\n";
     content += "# Controls runtime file logging. Use none to avoid disk writes on slow Xbox drives.\n";
     content += std::string("file_minimum_level = \"") + logging_level_text(settings.loggingLevel) + "\"\n";
