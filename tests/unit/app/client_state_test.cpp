@@ -302,6 +302,50 @@ namespace {
     EXPECT_TRUE(reloaded.records.front().registration.manualAddress.empty());
   }
 
+  /** @brief Rediscovery keeps a single saved tile while the host denies the current client. */
+  TEST(ClientStateTest, DiscoverySuppressesAnAliasOfASavedHostWithPairingDisabled) {
+    auto state = app::create_initial_state();
+    app::HostRecord host {"Archer", "192.0.2.10", 0, app::PairingState::not_paired, app::HostReachability::online};
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    host.identity.uuid = "archer";
+    app::replace_hosts(state, {host});
+    const std::string newAddress = "fe80::20%4";
+
+    // A temporary tile from a prior HTTP-only probe has no certificate proof yet.
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", newAddress, app::DEFAULT_HOST_PORT, host.identity.uuid), nullptr);
+    app::begin_discovery_refresh(state);
+    EXPECT_EQ(app::merge_discovered_host(state, "Archer", newAddress, app::DEFAULT_HOST_PORT, host.identity.uuid, host.identity.certificateFingerprint), nullptr);
+    app::finish_discovery_refresh(state);
+
+    ASSERT_EQ(state.hosts.size(), 1U);
+    EXPECT_EQ(state.hosts.front().pairingState, app::PairingState::not_paired);
+    EXPECT_EQ(state.hosts.front().address, host.address);
+    EXPECT_TRUE(state.hosts.front().identity.alternateAddress.empty());
+    EXPECT_EQ(state.hosts.front().identity.certificateFingerprint, host.identity.certificateFingerprint);
+    EXPECT_FALSE(state.hosts.dirty);
+
+    // Once the client is authorized again, the verified route attaches to the same tile.
+    const auto *restored = app::reconcile_verified_host_endpoint(state, newAddress, app::DEFAULT_HOST_PORT, host.identity.certificateFingerprint, host.identity.uuid);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->identity.alternateAddress, newAddress);
+    EXPECT_EQ(state.hosts.size(), 1U);
+  }
+
+  /** @brief Keep separate instances visible when their certificate, server ID or HTTP port differs. */
+  TEST(ClientStateTest, DiscoveryKeepsDistinctInstancesSeparateFromASavedHostWithPairingDisabled) {
+    auto state = app::create_initial_state();
+    app::HostRecord host {"Archer", "192.0.2.10", 0, app::PairingState::not_paired, app::HostReachability::online};
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    host.identity.uuid = "archer";
+    app::replace_hosts(state, {host});
+
+    EXPECT_NE(app::merge_discovered_host(state, "Archer", "192.0.2.11", app::DEFAULT_HOST_PORT, host.identity.uuid, std::string(64, 'b')), nullptr);
+    EXPECT_NE(app::merge_discovered_host(state, "Other PC", "192.0.2.12", app::DEFAULT_HOST_PORT, "other-instance", host.identity.certificateFingerprint), nullptr);
+    EXPECT_NE(app::merge_discovered_host(state, "CLion", host.address, 37989U, host.identity.uuid, host.identity.certificateFingerprint), nullptr);
+    EXPECT_EQ(state.hosts.size(), 4U);
+    EXPECT_FALSE(state.hosts.dirty);
+  }
+
   /**
    * @brief Merge advertisements into their own saved instances despite stale probe ports.
    */

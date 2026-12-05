@@ -942,6 +942,39 @@ namespace {
     EXPECT_FALSE(serverInfo.paired);
   }
 
+  /** @brief Preserve the TLS peer fingerprint even when Sunshine denies the disabled client. */
+  TEST(HostPairingTest, DisabledClientServerInfoRetainsTheHostCertificateFingerprint) {
+    const auto identity = network::create_pairing_identity();
+    ASSERT_TRUE(network::is_valid_pairing_identity(identity));
+    const std::string pin(64, 'a');
+    ScopedHostPairingHttpTestHandler guard([&](const HostPairingHttpTestRequest &request, HostPairingHttpTestResponse *response, std::string *, const std::atomic<bool> *) {
+      if (request.useTls) {
+        EXPECT_EQ(request.tlsClientIdentity, &identity);
+        *response = {200, R"(<root status_code="401" status_message="The client is not authorized. Certificate verification failed."/>)", pin};
+      } else {
+        *response = {200, make_server_info_xml(true, 47989U, 47984U, "Archer", "archer")};
+      }
+      return true;
+    });
+
+    const std::string address = "fe80::20%4";
+    network::HostPairingServerInfo info {};
+    std::string error;
+    ASSERT_TRUE(network::query_server_info(address, 0, &identity, &info, &error)) << error;
+    EXPECT_EQ(info.uuid, "archer");
+    EXPECT_EQ(info.serverCertificateFingerprint, pin);
+    EXPECT_TRUE(info.pairingStatusCurrentClientKnown);
+    EXPECT_FALSE(info.pairingStatusCurrentClient);
+    EXPECT_FALSE(info.paired);
+
+    ASSERT_TRUE(network::query_server_info(address, 0, &identity, &info, &error, pin)) << error;
+    EXPECT_TRUE(info.uuid.empty());
+    EXPECT_EQ(info.serverCertificateFingerprint, pin);
+    EXPECT_TRUE(info.pairingStatusCurrentClientKnown);
+    EXPECT_FALSE(info.pairingStatusCurrentClient);
+    EXPECT_FALSE(info.paired);
+  }
+
   TEST(HostPairingTest, LeavesCurrentClientPairingStatusUnknownWhenAuthorizedServerInfoCannotBeParsed) {
     const network::PairingIdentity identity = network::create_pairing_identity();
     ASSERT_TRUE(network::is_valid_pairing_identity(identity));

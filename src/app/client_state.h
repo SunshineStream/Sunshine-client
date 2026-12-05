@@ -614,16 +614,17 @@ namespace app {
   void replace_hosts(ClientState &state, std::vector<HostRecord> hosts, std::string statusMessage = {});
 
   /**
-   * @brief Add or refresh a reachable discovery result, matching its server ID and HTTP port.
+   * @brief Add or refresh a reachable discovery result and suppress aliases of saved hosts.
    *
    * @param state Mutable app state.
    * @param displayName Host name reported by server info, or the advertisement as a fallback.
    * @param address Reachable numeric address.
    * @param port Discovered host HTTP port.
    * @param uuid Server ID reported by the reachable endpoint. This does not establish trust.
+   * @param fingerprint TLS peer fingerprint used only to suppress duplicate tiles.
    * @return The refreshed host, or null when the endpoint is already covered or invalid.
    */
-  HostRecord *merge_discovered_host(ClientState &state, std::string_view displayName, std::string_view address, uint16_t port, std::string_view uuid = {});
+  HostRecord *merge_discovered_host(ClientState &state, std::string_view displayName, std::string_view address, uint16_t port, std::string_view uuid = {}, std::string_view fingerprint = {});
 
   /** @brief Mark temporary hosts for revalidation before applying a complete discovery sweep. @param state Host browser state. */
   void begin_discovery_refresh(ClientState &state);

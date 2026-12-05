@@ -2109,7 +2109,7 @@ namespace app {
     }
   }
 
-  HostRecord *merge_discovered_host(ClientState &state, std::string_view displayName, std::string_view address, uint16_t port, std::string_view uuid) {
+  HostRecord *merge_discovered_host(ClientState &state, std::string_view displayName, std::string_view address, uint16_t port, std::string_view uuid, std::string_view fingerprint) {
     const std::string normalizedAddress = normalize_host_address(address);
     if (normalizedAddress.empty()) {
       return nullptr;
@@ -2119,9 +2119,17 @@ namespace app {
     const uint16_t storedPort = effectivePort == DEFAULT_HOST_PORT ? 0 : effectivePort;
     auto &hosts = state.hosts.items;
     if (std::any_of(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
-          return !host.is_discovery_only() && effective_host_port(host.port) == effectivePort &&
-                 (host.address == normalizedAddress || host.identity.alternateAddress == normalizedAddress ||
-                  (host.identity.certificateFingerprint.empty() && host.reachability == HostReachability::online && !uuid.empty() && host.identity.uuid == uuid));
+          if (host.is_discovery_only() || effective_host_port(host.port) != effectivePort) {
+            return false;
+          }
+          if (host.address == normalizedAddress || host.identity.alternateAddress == normalizedAddress) {
+            return true;
+          }
+          if (!host.identity.certificateFingerprint.empty()) {
+            // Sunshine still presents the pinned certificate when it denies a disabled client.
+            return host.identity.certificateFingerprint == fingerprint && (host.identity.uuid.empty() || host.identity.uuid == uuid);
+          }
+          return host.reachability == HostReachability::online && !uuid.empty() && host.identity.uuid == uuid;
         })) {
       return nullptr;
     }

@@ -2702,7 +2702,7 @@ namespace {
   }
 
   /**
-   * @brief Apply a probe to a saved or discovered host at the responding endpoint.
+   * @brief Apply a probe at the responding endpoint, keeping TLS identity separate from client authorization.
    * @param state Client host records.
    * @param address Endpoint that answered the probe.
    * @param port HTTP port of the responding instance.
@@ -2736,7 +2736,7 @@ namespace {
     }
     if (!discoveredName.empty()) {
       const auto name = serverInfo.hostName.empty() ? discoveredName : std::string_view(serverInfo.hostName);
-      if (auto *host = app::merge_discovered_host(state, name, address, port, serverInfo.uuid); host != nullptr) {
+      if (auto *host = app::merge_discovered_host(state, name, address, port, serverInfo.uuid, serverInfo.serverCertificateFingerprint); host != nullptr) {
         apply_server_info_to_record(state, *host, serverInfo);
         return true;
       }
