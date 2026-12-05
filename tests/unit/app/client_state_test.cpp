@@ -1378,7 +1378,11 @@ namespace {
     app::handle_command(state, input::UiCommand::activate);
     ASSERT_EQ(state.shell.activeScreen, app::ScreenId::add_host);
     EXPECT_FALSE(state.menu.select_item_by_id("edit-ipv6-address"));
-    EXPECT_TRUE(state.menu.select_item_by_id("edit-address"));
+    ASSERT_NE(state.menu.selected_item(), nullptr);
+    ASSERT_EQ(state.menu.selected_item()->id, "edit-address");
+    app::handle_command(state, input::UiCommand::activate);
+    EXPECT_TRUE(state.addHostDraft.keypad.visible);
+    EXPECT_EQ(state.addHostDraft.activeField, app::AddHostField::address);
   }
 #else
   /** @brief Accept a scoped IPv6 literal from the manual keypad and retain the custom pairing port. */
