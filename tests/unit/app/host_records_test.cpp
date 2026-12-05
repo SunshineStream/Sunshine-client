@@ -191,9 +191,9 @@ namespace {
   /** @brief Preserve a paired host, its scoped endpoint and its verified alternate across reloads. */
   TEST(HostRecordsTest, RoundTripsPinnedDualStackHost) {
     app::HostRecord host {"Office", app::normalize_host_address("[FE80:0:0:0::2%7]"), 37989, app::PairingState::paired};
-    host.serverCertificateFingerprint = std::string(64, 'a');
-    host.alternateAddress = "192.0.2.10";
-    host.uuid = "office-instance";
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    host.identity.alternateAddress = "192.0.2.10";
+    host.identity.uuid = "office-instance";
 
     ASSERT_EQ(host.address, "fe80::2%7");
     const auto parsed = app::parse_host_records(app::serialize_host_records({host}));
@@ -201,9 +201,9 @@ namespace {
     ASSERT_EQ(parsed.records.size(), 1U);
     EXPECT_EQ(parsed.records.front().address, host.address);
     EXPECT_EQ(parsed.records.front().port, host.port);
-    EXPECT_EQ(parsed.records.front().serverCertificateFingerprint, host.serverCertificateFingerprint);
-    EXPECT_EQ(parsed.records.front().alternateAddress, host.alternateAddress);
-    EXPECT_EQ(parsed.records.front().uuid, host.uuid);
+    EXPECT_EQ(parsed.records.front().identity.certificateFingerprint, host.identity.certificateFingerprint);
+    EXPECT_EQ(parsed.records.front().identity.alternateAddress, host.identity.alternateAddress);
+    EXPECT_EQ(parsed.records.front().identity.uuid, host.identity.uuid);
     EXPECT_TRUE(app::normalize_host_address("2001:db8::1%7").empty());
     EXPECT_TRUE(app::normalize_host_address("fe80::2%0").empty());
     EXPECT_TRUE(app::normalize_host_address("fe80:::2").empty());

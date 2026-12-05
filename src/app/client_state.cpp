@@ -1130,27 +1130,16 @@ namespace {
     return true;
   }
 
+  /**
+   * @brief Create a host record for an entered or discovered endpoint.
+   * @param address Normalized host address.
+   * @param port Configured HTTP port, or zero for the default.
+   * @return New record initialized with the endpoint and its default display name.
+   */
   app::HostRecord make_host_record(const std::string &address, uint16_t port) {
-    return {
-      app::build_default_host_display_name(address),
-      address,
-      port,
-      app::PairingState::not_paired,
-      app::HostReachability::unknown,
-      {},
-      {},
-      {},
-      {},
-      {},
-      address,
-      {},
-      0,
-      0,
-      {},
-      app::HostAppListState::idle,
-      {},
-      0,
-    };
+    app::HostRecord host {app::build_default_host_display_name(address), address, port};
+    host.manualAddress = address;
+    return host;
   }
 
   void move_toolbar_selection(app::ClientState &state, int direction) {
@@ -1672,7 +1661,7 @@ namespace {
         return true;
       case 4:
         if (appRecord.running) {
-          state.appQuit = {host->address, host->port, appRecord.id, appRecord.name, false, host->serverCertificateFingerprint};
+          state.appQuit = {host->address, host->port, appRecord.id, appRecord.name, false, host->identity.certificateFingerprint};
           open_confirmation(state, app::ConfirmationAction::quit_app, "Quit " + appRecord.name + "?", {"The app will close on your PC. Unsaved progress may be lost."});
           state.confirmation.returnModal = app::ModalId::app_actions;
           state.confirmation.returnActionIndex = 4;
@@ -1960,6 +1949,34 @@ namespace {
     return handle_modal_activation(state, update);
   }
 
+  /**
+   * @brief Update the preferred or alternate address for a verified saved host.
+   * @param host Saved host whose certificate and instance ID match the probe.
+   * @param address Verified endpoint address.
+   * @param port HTTP port reached by the probe.
+   * @param samePort Whether the verified and saved endpoints use the same port.
+   * @return True if persisted endpoint data changed.
+   */
+  bool update_verified_host_address(app::HostRecord &host, const std::string &address, uint16_t port, bool samePort) {
+    const bool dualStack = samePort && (host.address.find(':') != std::string::npos) != (address.find(':') != std::string::npos);
+    if (host.reachability == app::HostReachability::offline) {
+      if (dualStack) {
+        host.identity.alternateAddress = host.address;
+      } else if (!samePort) {
+        host.identity.alternateAddress.clear();
+      }
+      host.address = address;
+      host.port = app::effective_host_port(port) == app::DEFAULT_HOST_PORT ? 0 : port;
+      host.reachability = app::HostReachability::online;
+      return true;
+    }
+    if (dualStack && host.identity.alternateAddress != address) {
+      host.identity.alternateAddress = address;
+      return true;
+    }
+    return false;
+  }
+
 }  // namespace
 
 namespace app {
@@ -2091,7 +2108,7 @@ namespace app {
     const uint16_t effectivePort = effective_host_port(port);
     const uint16_t storedPort = effectivePort == DEFAULT_HOST_PORT ? 0 : effectivePort;
     if (std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [&](const HostRecord &host) {
-          return host.alternateAddress == normalizedAddress && effective_host_port(host.port) == effectivePort;
+          return host.identity.alternateAddress == normalizedAddress && effective_host_port(host.port) == effectivePort;
         })) {
       return false;
     }
@@ -2138,44 +2155,29 @@ namespace app {
     }
     auto &hosts = state.hosts.items;
     const auto known = std::find_if(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
-      return host.serverCertificateFingerprint == fingerprint;
+      return host.identity.certificateFingerprint == fingerprint;
     });
-    if (known == hosts.end() || (!known->uuid.empty() && known->uuid != uuid) || host_matches_endpoint(*known, address, port) || std::any_of(std::next(known), hosts.end(), [&](const HostRecord &host) {
-          return host.serverCertificateFingerprint == fingerprint;
+    if (known == hosts.end() || (!known->identity.uuid.empty() && known->identity.uuid != uuid) || host_matches_endpoint(*known, address, port) || std::any_of(std::next(known), hosts.end(), [&](const HostRecord &host) {
+          return host.identity.certificateFingerprint == fingerprint;
         })) {
       return nullptr;
     }
 
     const bool samePort = effective_host_port(known->port) == effective_host_port(port);
-    const bool dualStack = samePort && (known->address.find(':') != std::string::npos) != (address.find(':') != std::string::npos);
     if (!samePort && known->reachability != HostReachability::offline) {
       return nullptr;
     }
     auto candidate = std::find_if(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
       return host_matches_endpoint(host, address, port);
     });
-    if (candidate != hosts.end() && (candidate->pairingState == PairingState::paired || !candidate->serverCertificateFingerprint.empty())) {
+    if (candidate != hosts.end() && (candidate->pairingState == PairingState::paired || !candidate->identity.certificateFingerprint.empty())) {
       return nullptr;
     }
 
     const auto knownIndex = static_cast<std::size_t>(known - hosts.begin());
     const auto candidateIndex = static_cast<std::size_t>(candidate - hosts.begin());
     std::size_t resultIndex = knownIndex;
-    bool changed = false;
-    if (known->reachability == HostReachability::offline) {
-      if (dualStack) {
-        known->alternateAddress = known->address;
-      } else if (!samePort) {
-        known->alternateAddress.clear();
-      }
-      known->address = address;
-      known->port = effective_host_port(port) == DEFAULT_HOST_PORT ? 0 : port;
-      known->reachability = HostReachability::online;
-      changed = true;
-    } else if (dualStack && known->alternateAddress != address) {
-      known->alternateAddress = address;
-      changed = true;
-    }
+    bool changed = update_verified_host_address(*known, address, port, samePort);
     if (candidate != hosts.end()) {
       hosts.erase(candidate);
       changed = true;
@@ -2257,11 +2259,11 @@ namespace app {
     if (success) {
       clear_deleted_host_pairing(state, address, port);
       if (!serverCertificateFingerprint.empty()) {
-        if (host->serverCertificateFingerprint != serverCertificateFingerprint) {
-          host->alternateAddress.clear();
-          host->uuid.clear();
+        if (host->identity.certificateFingerprint != serverCertificateFingerprint) {
+          host->identity.alternateAddress.clear();
+          host->identity.uuid.clear();
         }
-        host->serverCertificateFingerprint = serverCertificateFingerprint;
+        host->identity.certificateFingerprint = serverCertificateFingerprint;
       }
       host->pairingState = PairingState::paired;
       host->reachability = HostReachability::online;

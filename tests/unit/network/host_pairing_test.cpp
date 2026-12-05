@@ -1344,12 +1344,12 @@ namespace {
     std::vector<unsigned char> assetBytes;
     std::string errorMessage;
     const auto &address = test_support::kTestIpv4Addresses[test_support::kIpLivingRoom];
-    EXPECT_FALSE(network::query_app_asset(address, 47990U, nullptr, 77, &assetBytes, &errorMessage, &cancelled));
+    EXPECT_FALSE(network::query_app_asset(address, 47990U, nullptr, 77, &assetBytes, &errorMessage, {&cancelled, {}}));
     EXPECT_EQ(callCount, 1U);
     EXPECT_TRUE(assetBytes.empty());
     EXPECT_EQ(errorMessage, "App artwork download cancelled");
 
-    EXPECT_FALSE(network::query_app_asset(address, 47990U, nullptr, 77, &assetBytes, &errorMessage, &cancelled));
+    EXPECT_FALSE(network::query_app_asset(address, 47990U, nullptr, 77, &assetBytes, &errorMessage, {&cancelled, {}}));
     EXPECT_EQ(callCount, 1U);
     EXPECT_TRUE(assetBytes.empty());
     EXPECT_EQ(errorMessage, "App artwork download cancelled");

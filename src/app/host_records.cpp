@@ -423,13 +423,13 @@ namespace app {
       return append_error(errorMessage, "Host port override must be a valid non-zero TCP port");
     }
 
-    const auto &pin = record.serverCertificateFingerprint;
+    const auto &pin = record.identity.certificateFingerprint;
     if (!pin.empty() && (pin.size() != 64 || !std::all_of(pin.begin(), pin.end(), [](char digit) {
                            return hex_value(digit) >= 0;
                          }))) {
       return append_error(errorMessage, "Host certificate pin must be a SHA-256 fingerprint");
     }
-    if (!record.alternateAddress.empty() && (pin.empty() || normalize_host_address(record.alternateAddress) != record.alternateAddress || (record.address.find(':') != std::string::npos) == (record.alternateAddress.find(':') != std::string::npos))) {
+    if (!record.identity.alternateAddress.empty() && (pin.empty() || normalize_host_address(record.identity.alternateAddress) != record.identity.alternateAddress || (record.address.find(':') != std::string::npos) == (record.identity.alternateAddress.find(':') != std::string::npos))) {
       return append_error(errorMessage, "Alternate host address must use the other IP family and have a certificate pin");
     }
 
@@ -476,9 +476,9 @@ namespace app {
       pairingState,
     };
     if (fields.size() == 9U) {
-      record.serverCertificateFingerprint = fields[6];
-      record.alternateAddress = fields[7];
-      if (!percent_decode(fields[8], &record.uuid)) {
+      record.identity.certificateFingerprint = fields[6];
+      record.identity.alternateAddress = fields[7];
+      if (!percent_decode(fields[8], &record.identity.uuid)) {
         result->errors.push_back("Line " + std::to_string(lineNumber) + " contains a malformed authenticated instance ID");
         return;
       }
@@ -527,13 +527,13 @@ namespace app {
       serializedRecords += serialize_cached_host_metadata(record);
       serializedRecords += '\t';
       serializedRecords += serialize_cached_app_list(record.apps);
-      if (!record.serverCertificateFingerprint.empty()) {
+      if (!record.identity.certificateFingerprint.empty()) {
         serializedRecords += '\t';
-        serializedRecords += record.serverCertificateFingerprint;
+        serializedRecords += record.identity.certificateFingerprint;
         serializedRecords += '\t';
-        serializedRecords += record.alternateAddress;
+        serializedRecords += record.identity.alternateAddress;
         serializedRecords += '\t';
-        serializedRecords += percent_encode(record.uuid);
+        serializedRecords += percent_encode(record.identity.uuid);
       }
       serializedRecords += '\n';
     }

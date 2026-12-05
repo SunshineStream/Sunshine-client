@@ -22,7 +22,7 @@ namespace {
   app::ClientState running_app_menu() {
     auto state = app::create_initial_state();
     app::HostRecord host {"Gaming PC", "192.0.2.1", 0, app::PairingState::paired};
-    host.uuid = "server-one";
+    host.identity.uuid = "server-one";
     host.runningGameId = 7;
     host.apps = {{"Game", 7}, {"Other", 8}};
     host.apps[0].running = true;

@@ -55,6 +55,13 @@ namespace app {
     bool running = false;  ///< True when the app is currently running on the host.
   };
 
+  /** @brief Server identity and its verified alternate endpoint. */
+  struct HostIdentity {
+    std::string uuid;  ///< Host UUID reported by Sunshine or GeForce Experience.
+    std::string certificateFingerprint;  ///< SHA-256 pin established by successful PIN pairing.
+    std::string alternateAddress;  ///< Verified address in the other IP family at the same HTTP port.
+  };
+
   /**
    * @brief Manual host record shown in the shell.
    */
@@ -65,7 +72,6 @@ namespace app {
     PairingState pairingState = PairingState::not_paired;  ///< Current pairing state for this client.
     HostReachability reachability = HostReachability::unknown;  ///< Most recent reachability probe result.
     std::string activeAddress;  ///< Best currently reachable address for live operations.
-    std::string uuid;  ///< Host UUID reported by Sunshine or GeForce Experience.
     std::string localAddress;  ///< Reported LAN address from the host status response.
     std::string remoteAddress;  ///< Reported WAN address from the host status response.
     std::string ipv6Address;  ///< Reported IPv6 address from the host status response.
@@ -79,8 +85,7 @@ namespace app {
     uint16_t resolvedHttpPort = 0;  ///< Effective HTTP port confirmed by the latest status query.
     uint64_t appListContentHash = 0;  ///< Stable hash of the last fetched app list contents.
     uint32_t lastAppListRefreshTick = 0;  ///< Tick count for the most recent app list refresh.
-    std::string serverCertificateFingerprint;  ///< SHA-256 pin established by successful PIN pairing.
-    std::string alternateAddress;  ///< Verified address in the other IP family at the same HTTP port.
+    HostIdentity identity;  ///< Server identity used for endpoint verification and rediscovery.
   };
 
   /**

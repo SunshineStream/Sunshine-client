@@ -306,14 +306,14 @@ namespace {
   TEST(ClientStateTest, VerifiedHostMovesWithoutLosingItsPairing) {
     auto state = app::create_initial_state();
     app::HostRecord host {"CLion", "192.0.2.10", 37989, app::PairingState::paired, app::HostReachability::offline};
-    host.serverCertificateFingerprint = std::string(64, 'a');
-    host.uuid = "instance-clion";
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    host.identity.uuid = "instance-clion";
     app::replace_hosts(state, {host});
 
-    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, std::string(64, 'b'), host.uuid), nullptr);
-    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, host.serverCertificateFingerprint, "another-instance"), nullptr);
+    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, std::string(64, 'b'), host.identity.uuid), nullptr);
+    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, host.identity.certificateFingerprint, "another-instance"), nullptr);
 
-    const auto *moved = app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, host.serverCertificateFingerprint, host.uuid);
+    const auto *moved = app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, host.identity.certificateFingerprint, host.identity.uuid);
     ASSERT_NE(moved, nullptr);
     EXPECT_EQ(moved->address, "192.0.2.11");
     EXPECT_EQ(moved->port, 48989);
@@ -327,24 +327,24 @@ namespace {
   TEST(ClientStateTest, VerifiedDualStackHostKeepsOneTileAndCanSwitchAddresses) {
     auto state = app::create_initial_state();
     app::HostRecord host {"Archer", "192.0.2.10", 0, app::PairingState::paired, app::HostReachability::online};
-    host.serverCertificateFingerprint = std::string(64, 'a');
+    host.identity.certificateFingerprint = std::string(64, 'a');
     app::replace_hosts(state, {host});
 
-    const auto *withAlternate = app::reconcile_verified_host_endpoint(state, "fe80::20%4", app::DEFAULT_HOST_PORT, host.serverCertificateFingerprint);
+    const auto *withAlternate = app::reconcile_verified_host_endpoint(state, "fe80::20%4", app::DEFAULT_HOST_PORT, host.identity.certificateFingerprint);
     ASSERT_NE(withAlternate, nullptr);
     EXPECT_EQ(withAlternate->address, host.address);
-    EXPECT_EQ(withAlternate->alternateAddress, "fe80::20%4");
+    EXPECT_EQ(withAlternate->identity.alternateAddress, "fe80::20%4");
     EXPECT_FALSE(app::merge_discovered_host(state, "Archer", "FE80::20%4", app::DEFAULT_HOST_PORT));
     state.hosts.front().reachability = app::HostReachability::offline;
-    const auto *promoted = app::reconcile_verified_host_endpoint(state, "fe80::20%4", app::DEFAULT_HOST_PORT, host.serverCertificateFingerprint);
+    const auto *promoted = app::reconcile_verified_host_endpoint(state, "fe80::20%4", app::DEFAULT_HOST_PORT, host.identity.certificateFingerprint);
     ASSERT_NE(promoted, nullptr);
     EXPECT_EQ(promoted->address, "fe80::20%4");
-    EXPECT_EQ(promoted->alternateAddress, host.address);
+    EXPECT_EQ(promoted->identity.alternateAddress, host.address);
     state.hosts.dirty = false;
-    const auto *sameFamily = app::reconcile_verified_host_endpoint(state, "2001:db8::20", app::DEFAULT_HOST_PORT, host.serverCertificateFingerprint);
+    const auto *sameFamily = app::reconcile_verified_host_endpoint(state, "2001:db8::20", app::DEFAULT_HOST_PORT, host.identity.certificateFingerprint);
     ASSERT_NE(sameFamily, nullptr);
     EXPECT_EQ(sameFamily->address, "fe80::20%4");
-    EXPECT_EQ(sameFamily->alternateAddress, host.address);
+    EXPECT_EQ(sameFamily->identity.alternateAddress, host.address);
     EXPECT_FALSE(state.hosts.dirty);
     EXPECT_EQ(state.hosts.size(), 1U);
   }
@@ -353,13 +353,13 @@ namespace {
   TEST(ClientStateTest, SharedHostCertificateDoesNotMergeSavedInstances) {
     auto state = app::create_initial_state();
     app::HostRecord primary {"Archer", "192.0.2.10", 0, app::PairingState::paired, app::HostReachability::offline};
-    primary.serverCertificateFingerprint = std::string(64, 'a');
+    primary.identity.certificateFingerprint = std::string(64, 'a');
     auto secondary = primary;
     secondary.displayName = "CLion";
     secondary.port = 37989;
     app::replace_hosts(state, {primary, secondary});
 
-    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 38989, primary.serverCertificateFingerprint), nullptr);
+    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 38989, primary.identity.certificateFingerprint), nullptr);
     ASSERT_EQ(state.hosts.size(), 2U);
     EXPECT_EQ(state.hosts.items[0].address, primary.address);
     EXPECT_EQ(state.hosts.items[1].port, secondary.port);

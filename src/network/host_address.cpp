@@ -7,6 +7,7 @@
 
 // standard includes
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 
@@ -31,11 +32,9 @@ namespace network {
       return false;
     }
 
-    const auto percent = text.find('%');
-    if (percent != std::string_view::npos) {
+    if (const auto percent = text.find('%'); percent != std::string_view::npos) {
       const std::string_view scope = text.substr(percent + 1);
-      const auto parsed = std::from_chars(scope.data(), scope.data() + scope.size(), address.sin6_scope_id);
-      if (parsed.ec != std::errc {} || parsed.ptr != scope.data() + scope.size()) {
+      if (const auto parsed = std::from_chars(scope.data(), scope.data() + scope.size(), address.sin6_scope_id); parsed.ec != std::errc {} || parsed.ptr != scope.data() + scope.size()) {
 #ifndef NXDK
         address.sin6_scope_id = if_nametoindex(std::string(scope).c_str());
 #else
@@ -56,11 +55,11 @@ namespace network {
   }
 
   std::string format_ipv6_address(const in6_addr &address, uint32_t interfaceIndex) {
-    char text[INET6_ADDRSTRLEN] {};
-    if (inet_ntop(AF_INET6, &address, text, sizeof(text)) == nullptr) {
+    std::array<char, INET6_ADDRSTRLEN> text {};
+    if (inet_ntop(AF_INET6, &address, text.data(), text.size()) == nullptr) {
       return {};
     }
-    std::string result(text);
+    std::string result(text.data());
     // lwIP prints uppercase hex. Saved and discovered endpoints must compare identically across platforms.
     std::transform(result.begin(), result.end(), result.begin(), [](unsigned char digit) {
       return static_cast<char>(std::tolower(digit));

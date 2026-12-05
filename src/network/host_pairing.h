@@ -219,6 +219,12 @@ namespace network {
     std::string_view serverCertificateFingerprint = {}
   );
 
+  /** @brief Optional controls for a single artwork fetch, including retry paths. */
+  struct AppAssetRequestOptions {
+    const std::atomic<bool> *cancelRequested = nullptr;  ///< Flag checked while transferring and before retries.
+    std::string_view serverCertificateFingerprint;  ///< Saved SHA-256 pin, or empty for an older pairing.
+  };
+
   /**
    * @brief Query one app asset such as box art over HTTPS.
    *
@@ -228,8 +234,7 @@ namespace network {
    * @param appId Host application identifier.
    * @param assetBytes Output vector populated with downloaded asset bytes.
    * @param errorMessage Optional output for request failures.
-   * @param cancelRequested Optional flag checked during the transfer and before trying alternate asset paths.
-   * @param serverCertificateFingerprint Saved SHA-256 pin, or empty for an older pairing.
+   * @param options Optional cancellation flag and server certificate pin.
    * @return true when the asset was downloaded successfully.
    */
   bool query_app_asset(
@@ -239,8 +244,7 @@ namespace network {
     int appId,
     std::vector<unsigned char> *assetBytes,
     std::string *errorMessage = nullptr,
-    const std::atomic<bool> *cancelRequested = nullptr,
-    std::string_view serverCertificateFingerprint = {}
+    const AppAssetRequestOptions &options = {}
   );
 
   /**

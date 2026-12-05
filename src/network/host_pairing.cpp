@@ -336,6 +336,12 @@ namespace {
     std::string serverCertificateFingerprint;  ///< SHA-256 of the certificate presented during TLS.
   };
 
+  /** @brief Client credentials and server certificate to verify during the TLS handshake. */
+  struct TlsAuthentication {
+    const network::PairingIdentity *clientIdentity;  ///< Optional paired client identity.
+    std::string_view expectedCertificate;  ///< PEM certificate or SHA-256 pin, when pinned.
+  };
+
   bool hex_value(char character, unsigned char *value);
   bool http_get(
     const std::string &address,
@@ -922,7 +928,7 @@ namespace {
    * @param certificate Parsed certificate.
    * @return Fingerprint in hexadecimal, or an empty string on failure.
    */
-  std::string certificate_fingerprint(X509 *certificate) {
+  std::string certificate_fingerprint(const X509 *certificate) {
     std::array<unsigned char, EVP_MAX_MD_SIZE> digest {};
     unsigned int length = 0;
     if (certificate == nullptr || X509_digest(certificate, EVP_sha256(), digest.data(), &length) != 1) {
@@ -1502,7 +1508,8 @@ namespace {
     }
 
     trace_pairing_detail("connecting to " + address + ":" + std::to_string(port));
-    if (const int connectResult = connect(socketHandle, reinterpret_cast<const sockaddr *>(&socketAddress), static_cast<int>(addressSize)); connectResult == SOCKET_ERROR) {
+    const auto *endpoint = static_cast<const sockaddr *>(static_cast<const void *>(&socketAddress));
+    if (const int connectResult = connect(socketHandle, endpoint, static_cast<int>(addressSize)); connectResult == SOCKET_ERROR) {
       if (const int connectError = last_socket_error(); !is_connect_in_progress_error(connectError)) {
         return append_error(errorMessage, "Failed to connect to the host pairing endpoint at " + address + ":" + std::to_string(port) + " (socket error " + std::to_string(connectError) + ")");
       }
@@ -1685,8 +1692,7 @@ namespace {
     const uint16_t port = preferredHttpPort == 0 ? DEFAULT_SERVERINFO_HTTP_PORT : preferredHttpPort;
     HttpResponse httpResponse {};
     network::HostPairingServerInfo parsedInfo {};
-    std::string queryError;
-    if (!http_get(address, port, build_serverinfo_path(uniqueId), false, nullptr, {}, &httpResponse, &queryError, cancelRequested) || !network::parse_server_info_response(httpResponse.body, port, &parsedInfo, &queryError)) {
+    if (std::string queryError; !http_get(address, port, build_serverinfo_path(uniqueId), false, nullptr, {}, &httpResponse, &queryError, cancelRequested) || !network::parse_server_info_response(httpResponse.body, port, &parsedInfo, &queryError)) {
       return append_error(errorMessage, "Failed to query /serverinfo from " + address + ":" + std::to_string(port) + " (" + queryError + ")");
     }
 
@@ -1725,11 +1731,21 @@ namespace {
     return recv_all_plain(socketHandle, rawResponse, errorMessage, cancelRequested);
   }
 
+  /**
+   * @brief Send an HTTPS request after completing TLS and verifying the peer.
+   * @param socketHandle Connected socket.
+   * @param request Serialized HTTP request.
+   * @param authentication TLS credentials and expected certificate.
+   * @param peerFingerprint Optional output for the presented certificate fingerprint.
+   * @param rawResponse Output for the raw HTTP response.
+   * @param errorMessage Optional failure details.
+   * @param cancelRequested Optional cancellation flag.
+   * @return True when the response was read successfully.
+   */
   bool execute_tls_http_get(
     SOCKET socketHandle,
     std::string_view request,
-    const network::PairingIdentity *tlsClientIdentity,
-    std::string_view expectedTlsCertificatePem,
+    const TlsAuthentication &authentication,
     std::string *peerFingerprint,
     std::string *rawResponse,
     std::string *errorMessage,
@@ -1750,7 +1766,7 @@ namespace {
     }
 
     SSL_CTX_set_verify(context.get(), SSL_VERIFY_NONE, nullptr);  // NOSONAR(cpp:S4830) certificate pinning is enforced by verify_tls_peer_certificate()
-    if (tlsClientIdentity != nullptr && !configure_tls_pairing_identity(context.get(), *tlsClientIdentity, errorMessage)) {
+    if (authentication.clientIdentity != nullptr && !configure_tls_pairing_identity(context.get(), *authentication.clientIdentity, errorMessage)) {
       return false;
     }
     if (pairing_cancel_requested(cancelRequested)) {
@@ -1821,7 +1837,7 @@ namespace {
       tlsError += ")";
       return append_openssl_error(errorMessage, std::move(tlsError));
     }
-    if (!verify_tls_peer_certificate(ssl.get(), expectedTlsCertificatePem, errorMessage)) {
+    if (!verify_tls_peer_certificate(ssl.get(), authentication.expectedCertificate, errorMessage)) {
       return false;
     }
 
@@ -1910,7 +1926,7 @@ namespace {
         return false;
       }
     } else {
-      if (!execute_tls_http_get(socketGuard.handle(), request, tlsClientIdentity, expectedTlsCertificatePem, response == nullptr ? nullptr : &response->serverCertificateFingerprint, &rawResponse, errorMessage, cancelRequested)) {
+      if (!execute_tls_http_get(socketGuard.handle(), request, {tlsClientIdentity, expectedTlsCertificatePem}, response == nullptr ? nullptr : &response->serverCertificateFingerprint, &rawResponse, errorMessage, cancelRequested)) {
         return false;
       }
     }
@@ -2601,8 +2617,7 @@ namespace network {
     }
 
     HttpResponse authorizationResponse {};
-    std::string authorizationError;
-    if (!http_get(address, httpInfo.httpsPort, build_serverinfo_path(resolve_client_unique_id(clientIdentity)), true, clientIdentity, serverCertificateFingerprint, &authorizationResponse, &authorizationError)) {
+    if (std::string authorizationError; !http_get(address, httpInfo.httpsPort, build_serverinfo_path(resolve_client_unique_id(clientIdentity)), true, clientIdentity, serverCertificateFingerprint, &authorizationResponse, &authorizationError)) {
       return use_legacy_response(std::move(authorizationError));
     }
 
@@ -2819,8 +2834,7 @@ namespace network {
     int appId,
     std::vector<unsigned char> *assetBytes,
     std::string *errorMessage,
-    const std::atomic<bool> *cancelRequested,
-    std::string_view serverCertificateFingerprint
+    const AppAssetRequestOptions &options
   ) {
     if (address.empty() || httpsPort == 0 || appId <= 0) {
       return append_error(errorMessage, "The app-asset request requires a valid host address, port, and app ID");
@@ -2830,8 +2844,8 @@ namespace network {
     for (const std::string &path : build_app_asset_paths(resolve_client_unique_id(clientIdentity), appId)) {
       HttpResponse response {};
       std::string attemptError;
-      const bool downloaded = http_get(address, httpsPort, path, true, clientIdentity, serverCertificateFingerprint, &response, &attemptError, cancelRequested);
-      if (pairing_cancel_requested(cancelRequested)) {
+      const bool downloaded = http_get(address, httpsPort, path, true, clientIdentity, options.serverCertificateFingerprint, &response, &attemptError, options.cancelRequested);
+      if (pairing_cancel_requested(options.cancelRequested)) {
         return append_error(errorMessage, "App artwork download cancelled");
       }
       if (!downloaded) {

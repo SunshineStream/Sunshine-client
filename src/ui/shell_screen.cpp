@@ -2432,7 +2432,7 @@ namespace {
     targetHost->pairingState = sourceHost.pairingState;
     targetHost->reachability = sourceHost.reachability;
     targetHost->activeAddress = sourceHost.activeAddress;
-    targetHost->uuid = sourceHost.uuid;
+    targetHost->identity.uuid = sourceHost.identity.uuid;
     targetHost->localAddress = sourceHost.localAddress;
     targetHost->remoteAddress = sourceHost.remoteAddress;
     targetHost->ipv6Address = sourceHost.ipv6Address;
@@ -2669,7 +2669,7 @@ namespace {
     }
     host->reachability = app::HostReachability::online;
     host->activeAddress = network::resolve_reachable_address(address, serverInfo);
-    host->uuid = serverInfo.uuid;
+    host->identity.uuid = serverInfo.uuid;
     host->localAddress = serverInfo.localAddress;
     host->remoteAddress = serverInfo.remoteAddress;
     host->ipv6Address = serverInfo.ipv6Address;
@@ -2694,7 +2694,7 @@ namespace {
 
     const bool hostRequiresManualPairing = app::host_requires_manual_pairing(state, address, port);
     const bool clientIsEffectivelyPaired = serverInfo.pairingStatusCurrentClient && !hostRequiresManualPairing &&
-                                           (!host->serverCertificateFingerprint.empty() || host->pairingState == app::PairingState::paired);
+                                           (!host->identity.certificateFingerprint.empty() || host->pairingState == app::PairingState::paired);
     if (serverInfo.pairingStatusCurrentClient && !clientIsEffectivelyPaired && !hostRequiresManualPairing) {
       return false;
     }
@@ -2727,12 +2727,12 @@ namespace {
    */
   bool apply_server_info_to_host(app::ClientState &state, const std::string &address, uint16_t port, const network::HostPairingServerInfo &serverInfo) {
     const auto apply_to_host = [&](app::HostRecord &host) {
-      if (!host.serverCertificateFingerprint.empty() && host.serverCertificateFingerprint != serverInfo.serverCertificateFingerprint) {
+      if (!host.identity.certificateFingerprint.empty() && host.identity.certificateFingerprint != serverInfo.serverCertificateFingerprint) {
         return;
       }
       bool persistedMetadataChanged = false;
-      if (host.serverCertificateFingerprint.empty() || (serverInfo.pairingStatusCurrentClient && (host.uuid.empty() || serverInfo.uuid == host.uuid))) {
-        const bool learnedIdentity = !host.serverCertificateFingerprint.empty() && host.uuid != serverInfo.uuid;
+      if (host.identity.certificateFingerprint.empty() || (serverInfo.pairingStatusCurrentClient && (host.identity.uuid.empty() || serverInfo.uuid == host.identity.uuid))) {
+        const bool learnedIdentity = !host.identity.certificateFingerprint.empty() && host.identity.uuid != serverInfo.uuid;
         persistedMetadataChanged = update_host_metadata_from_server_info(&host, host.address, serverInfo) || learnedIdentity;
       } else {
         host.reachability = app::HostReachability::online;
@@ -2752,7 +2752,7 @@ namespace {
         apply_to_host(host);
         return true;
       }
-      if (host.alternateAddress == address && app::effective_host_port(host.port) == app::effective_host_port(port)) {
+      if (host.identity.alternateAddress == address && app::effective_host_port(host.port) == app::effective_host_port(port)) {
         return true;
       }
     }
@@ -3402,8 +3402,8 @@ namespace {
     task->port = app::effective_host_port(update.requests.connectionTestPort);
     task->serverCertificateFingerprint.clear();
     for (const auto &host : state.hosts.items) {
-      if (app::host_matches_endpoint(host, task->address, task->port) || (host.alternateAddress == task->address && app::effective_host_port(host.port) == task->port)) {
-        task->serverCertificateFingerprint = host.serverCertificateFingerprint;
+      if (app::host_matches_endpoint(host, task->address, task->port) || (host.identity.alternateAddress == task->address && app::effective_host_port(host.port) == task->port)) {
+        task->serverCertificateFingerprint = host.identity.certificateFingerprint;
         break;
       }
     }
@@ -3469,7 +3469,7 @@ namespace {
 
     std::string resultMessage;
     network::HostPairingServerInfo serverInfo {};
-    if (!test_tcp_host_connection(address, port, clientIdentityPointer, &resultMessage, &serverInfo, host->serverCertificateFingerprint)) {
+    if (!test_tcp_host_connection(address, port, clientIdentityPointer, &resultMessage, &serverInfo, host->identity.certificateFingerprint)) {
       for (app::HostRecord &mutableHost : state.hosts.items) {
         if (mutableHost.address == address && app::effective_host_port(mutableHost.port) == app::effective_host_port(port)) {
           mutableHost.reachability = app::HostReachability::offline;
@@ -3575,7 +3575,7 @@ namespace {
     }
 
     const bool hasPinnedHosts = std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [](const app::HostRecord &host) {
-      return !host.serverCertificateFingerprint.empty();
+      return !host.identity.certificateFingerprint.empty();
     });
     for (const network::DiscoveredHost &host : discoveredHosts) {
       if (!hasPinnedHosts) {
@@ -3584,7 +3584,7 @@ namespace {
       }
       const bool known = std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [&](const app::HostRecord &saved) {
         return app::host_matches_endpoint(saved, host.address, host.port) ||
-               (saved.alternateAddress == host.address && app::effective_host_port(saved.port) == app::effective_host_port(host.port));
+               (saved.identity.alternateAddress == host.address && app::effective_host_port(saved.port) == app::effective_host_port(host.port));
       });
       const bool pending = std::any_of(probeTask.pendingDiscovery.begin(), probeTask.pendingDiscovery.end(), [&](const network::DiscoveredHost &queued) {
         return queued.address == host.address && queued.port == host.port;
@@ -3636,8 +3636,7 @@ namespace {
         if (!result.previousAddress.empty()) {
           mark_host_offline(state, result.previousAddress, result.port);
         }
-        const bool known = apply_server_info_to_host(state, result.address, result.port, result.serverInfo);
-        if (!known && !result.discoveredName.empty()) {
+        if (const bool known = apply_server_info_to_host(state, result.address, result.port, result.serverInfo); !known && !result.discoveredName.empty()) {
           app::merge_discovered_host(state, result.discoveredName, result.address, result.port);
           apply_server_info_to_host(state, result.address, result.port, result.serverInfo);
         }
@@ -3723,8 +3722,8 @@ namespace {
       auto worker = std::make_unique<HostProbeTaskState::ProbeWorkerState>();
       worker->address = host.address;
       worker->port = app::effective_host_port(host.port);
-      worker->alternateAddress = host.alternateAddress;
-      worker->serverCertificateFingerprint = host.serverCertificateFingerprint;
+      worker->alternateAddress = host.identity.alternateAddress;
+      worker->serverCertificateFingerprint = host.identity.certificateFingerprint;
       start_probe(std::move(worker));
     }
     for (auto &candidate : pendingDiscovery) {
@@ -3939,7 +3938,7 @@ namespace {
     reset_app_list_task(task);
     task->address = host->address;
     task->port = app::effective_host_port(host->port);
-    task->serverCertificateFingerprint = host->serverCertificateFingerprint;
+    task->serverCertificateFingerprint = host->identity.certificateFingerprint;
     task->thread = SDL_CreateThread(run_app_list_task, "fetch-app-list", task);
     if (task->thread == nullptr) {
       const std::string errorMessage = std::string("Failed to start the app-list fetch task: ") + SDL_GetError();
@@ -3985,7 +3984,7 @@ namespace {
       }
 
       std::vector<unsigned char> assetBytes;
-      if (!network::query_app_asset(task->address, task->httpsPort, &clientIdentity, appRecord.id, &assetBytes, nullptr, &task->cancelRequested, task->serverCertificateFingerprint)) {
+      if (!network::query_app_asset(task->address, task->httpsPort, &clientIdentity, appRecord.id, &assetBytes, nullptr, {&task->cancelRequested, task->serverCertificateFingerprint})) {
         if (!task->cancelRequested.load()) {
           ++task->failureCount;
         }
@@ -4065,7 +4064,7 @@ namespace {
     task->port = app::effective_host_port(host->port);
     task->httpsPort = host->httpsPort == 0 ? task->port : host->httpsPort;
     task->apps = host->apps;
-    task->serverCertificateFingerprint = host->serverCertificateFingerprint;
+    task->serverCertificateFingerprint = host->identity.certificateFingerprint;
     task->thread = SDL_CreateThread(run_app_art_task, "fetch-app-art", task);
     if (task->thread == nullptr) {
       logging::error("apps", std::string("Failed to start the cover-art fetch task: ") + SDL_GetError());

@@ -547,7 +547,7 @@ namespace {
       "Name: " + host->displayName,
       std::string("State: ") + reachabilityLabel,
       std::string("Active Address: ") + (host->activeAddress.empty() ? "NULL" : host->activeAddress),
-      std::string("UUID: ") + (host->uuid.empty() ? "NULL" : host->uuid),
+      std::string("UUID: ") + (host->identity.uuid.empty() ? "NULL" : host->identity.uuid),
       std::string("Local Address: ") + (host->localAddress.empty() ? "NULL" : host->localAddress),
       std::string("Remote Address: ") + (host->remoteAddress.empty() ? "NULL" : host->remoteAddress),
       std::string("IPv6 Address: ") + (host->ipv6Address.empty() ? "NULL" : host->ipv6Address),
@@ -557,8 +557,8 @@ namespace {
       "Running Game ID: " + std::to_string(host->runningGameId),
       "HTTPS Port: " + std::to_string(app::effective_host_port(host->httpsPort)),
     };
-    if (!host->alternateAddress.empty()) {
-      viewModel->modal.lines.push_back("Alternate address: " + host->alternateAddress);
+    if (!host->identity.alternateAddress.empty()) {
+      viewModel->modal.lines.push_back("Alternate address: " + host->identity.alternateAddress);
     }
   }
 

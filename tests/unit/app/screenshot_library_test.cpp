@@ -44,7 +44,7 @@ namespace {
    */
   TEST_F(ScreenshotLibraryTest, MatchesStableServerAndAppIdentity) {
     app::HostRecord host {"Office PC", "192.0.2.1"};
-    host.uuid = "SERVER-ONE";
+    host.identity.uuid = "SERVER-ONE";
     auto requested = app::screenshot_source(host, {"Renamed Game", 7});
     EXPECT_EQ(requested.hostPort, app::DEFAULT_HOST_PORT);
     requested.hostAddress = "192.0.2.2";
@@ -181,7 +181,7 @@ namespace {
   TEST(ScreenshotViewerTest, OpensBrowsesAndReturnsToAppActions) {
     auto state = app::create_initial_state();
     app::HostRecord host {"Offline PC", "192.0.2.1", 0, app::PairingState::paired, app::HostReachability::offline};
-    host.uuid = "server-one";
+    host.identity.uuid = "server-one";
     host.apps = {{"Game", 7}, {"Other", 8}};
     app::replace_hosts(state, {host});
     ASSERT_TRUE(app::begin_selected_host_app_browse(state, false));

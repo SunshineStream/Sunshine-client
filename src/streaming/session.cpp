@@ -1739,7 +1739,7 @@ namespace {
     std::string finalMessage = describe_session_end(connectionState, app.name);
     if (resources.controller.quit_app_requested()) {
       std::string quitError;
-      if (network::quit_host_app(host.address, host.port, clientIdentity, app.id, &quitError, host.serverCertificateFingerprint)) {
+      if (network::quit_host_app(host.address, host.port, clientIdentity, app.id, &quitError, host.identity.certificateFingerprint)) {
         finalMessage = "Quit " + app.name + " on " + host.displayName;
       } else {
         finalMessage += " | Couldn't quit app: " + quitError;
@@ -1852,7 +1852,7 @@ namespace streaming {
 
     std::string launchError;
     const Uint64 hostRequestStarted = SDL_GetTicks();
-    const bool accepted = network::launch_or_resume_stream(hostAddress, httpPort, clientIdentity, launchConfiguration, &launchResult, &launchError, host.serverCertificateFingerprint);
+    const bool accepted = network::launch_or_resume_stream(hostAddress, httpPort, clientIdentity, launchConfiguration, &launchResult, &launchError, host.identity.certificateFingerprint);
     logging::info("stream", "Stream startup: host request took " + std::to_string(SDL_GetTicks() - hostRequestStarted) + " ms");
     if (!accepted) {
       close_stream_ui_resources(&resources);

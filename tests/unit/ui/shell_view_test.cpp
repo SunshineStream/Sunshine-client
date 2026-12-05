@@ -750,11 +750,19 @@ namespace {
     EXPECT_EQ(viewModel.frame.footerActions[0].label, "Back");
   }
 
+  /** @brief Show the active endpoint and server identity in a saved host's details. */
   TEST(ShellViewTest, BuildsHostDetailsModalContent) {
     app::ClientState state = app::create_initial_state();
-    app::replace_hosts(state, {
-                                {"Living Room PC", test_support::kTestIpv4Addresses[test_support::kIpHostGridA], test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online, test_support::kTestIpv4Addresses[test_support::kIpHostGridA], "uuid-123", test_support::kTestIpv4Addresses[test_support::kIpHostGridA], test_support::kTestIpv4Addresses[test_support::kIpServerExternal], {}, test_support::kTestIpv4Addresses[test_support::kIpHostGridA], "00:11:22:33:44:55", test_support::kTestPorts[test_support::kPortResolvedHttps], 0},
-                              });
+    const auto address = test_support::kTestIpv4Addresses[test_support::kIpHostGridA];
+    app::HostRecord host {"Living Room PC", address, test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online};
+    host.activeAddress = address;
+    host.identity.uuid = "uuid-123";
+    host.localAddress = address;
+    host.remoteAddress = test_support::kTestIpv4Addresses[test_support::kIpServerExternal];
+    host.manualAddress = address;
+    host.macAddress = "00:11:22:33:44:55";
+    host.httpsPort = test_support::kTestPorts[test_support::kPortResolvedHttps];
+    app::replace_hosts(state, {host});
     app::handle_command(state, input::UiCommand::move_down);
     app::handle_command(state, input::UiCommand::open_context_menu);
     app::handle_command(state, input::UiCommand::move_down);
@@ -769,7 +777,8 @@ namespace {
     ASSERT_GE(viewModel.modal.lines.size(), 5U);
     EXPECT_EQ(viewModel.modal.lines[0], "Name: Living Room PC");
     EXPECT_EQ(viewModel.modal.lines[1], "State: ONLINE");
-    EXPECT_EQ(viewModel.modal.lines[2], "Active Address: " + std::string(test_support::kTestIpv4Addresses[test_support::kIpHostGridA]));
+    EXPECT_EQ(viewModel.modal.lines[2], "Active Address: " + std::string(address));
+    EXPECT_EQ(viewModel.modal.lines[3], "UUID: uuid-123");
   }
 
   TEST(ShellViewTest, BuildsDedicatedLogViewerModalState) {
