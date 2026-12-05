@@ -164,24 +164,29 @@ namespace {
    * @brief Host operations appear after entry and disappear after the address is cleared.
    */
   TEST(ClientStateTest, HidesHostOperationsUntilAnAddressIsEntered) {
+#ifdef NXDK
+    constexpr std::size_t emptyMenuSize = 3U;
+#else
+    constexpr std::size_t emptyMenuSize = 4U;
+#endif
     app::ClientState state = app::create_initial_state();
     app::handle_command(state, input::UiCommand::activate);
-    ASSERT_EQ(state.menu.items().size(), 4U);
+    ASSERT_EQ(state.menu.items().size(), emptyMenuSize);
     EXPECT_FALSE(state.menu.select_item_by_id("test-connection"));
     EXPECT_FALSE(state.menu.select_item_by_id("start-pairing"));
     EXPECT_FALSE(state.menu.select_item_by_id("save-host"));
     state.addHostDraft.addressInput = " \t\n";
     app::handle_command(state, input::UiCommand::none);
-    EXPECT_EQ(state.menu.items().size(), 4U);
+    EXPECT_EQ(state.menu.items().size(), emptyMenuSize);
     state.addHostDraft.addressInput = test_support::kTestIpv4Addresses[test_support::kIpOffice];
     app::handle_command(state, input::UiCommand::none);
-    EXPECT_EQ(state.menu.items().size(), 7U);
+    EXPECT_EQ(state.menu.items().size(), emptyMenuSize + 3U);
     EXPECT_TRUE(state.menu.select_item_by_id("test-connection"));
     EXPECT_TRUE(state.menu.select_item_by_id("start-pairing"));
     EXPECT_TRUE(state.menu.select_item_by_id("save-host"));
     state.addHostDraft.addressInput.clear();
     const auto update = app::handle_command(state, input::UiCommand::activate);
-    EXPECT_EQ(state.menu.items().size(), 4U);
+    EXPECT_EQ(state.menu.items().size(), emptyMenuSize);
     EXPECT_FALSE(update.persistence.hostsChanged);
     EXPECT_FALSE(update.requests.connectionTestRequested);
     EXPECT_FALSE(update.requests.pairingRequested);
@@ -318,7 +323,7 @@ namespace {
     EXPECT_TRUE(state.hosts.dirty);
   }
 
-  /** @brief Use a verified IPv6 alternate without creating another tile or losing the IPv4 endpoint. */
+  /** @brief Match a verified IPv6 alternate across case variants and retain the IPv4 endpoint. */
   TEST(ClientStateTest, VerifiedDualStackHostKeepsOneTileAndCanSwitchAddresses) {
     auto state = app::create_initial_state();
     app::HostRecord host {"Archer", "192.0.2.10", 0, app::PairingState::paired, app::HostReachability::online};
@@ -329,7 +334,7 @@ namespace {
     ASSERT_NE(withAlternate, nullptr);
     EXPECT_EQ(withAlternate->address, host.address);
     EXPECT_EQ(withAlternate->alternateAddress, "fe80::20%4");
-    EXPECT_FALSE(app::merge_discovered_host(state, "Archer", "fe80::20%4", app::DEFAULT_HOST_PORT));
+    EXPECT_FALSE(app::merge_discovered_host(state, "Archer", "FE80::20%4", app::DEFAULT_HOST_PORT));
     state.hosts.front().reachability = app::HostReachability::offline;
     const auto *promoted = app::reconcile_verified_host_endpoint(state, "fe80::20%4", app::DEFAULT_HOST_PORT, host.serverCertificateFingerprint);
     ASSERT_NE(promoted, nullptr);
@@ -1366,6 +1371,16 @@ namespace {
     EXPECT_TRUE(state.hosts.activeLoaded);
   }
 
+#ifdef NXDK
+  /** @brief Keep IPv6 entry out of the original Xbox Add Host screen. */
+  TEST(ClientStateTest, AddHostOmitsIpv6EntryOnXbox) {
+    auto state = app::create_initial_state();
+    app::handle_command(state, input::UiCommand::activate);
+    ASSERT_EQ(state.shell.activeScreen, app::ScreenId::add_host);
+    EXPECT_FALSE(state.menu.select_item_by_id("edit-ipv6-address"));
+    EXPECT_TRUE(state.menu.select_item_by_id("edit-address"));
+  }
+#else
   /** @brief Accept a scoped IPv6 literal from the manual keypad and retain the custom pairing port. */
   TEST(ClientStateTest, ManualIpv6EntryRetainsScopeAndPairingPort) {
     auto state = app::create_initial_state();
@@ -1384,6 +1399,7 @@ namespace {
     EXPECT_EQ(update.requests.pairingAddress, "fe80::20%4");
     EXPECT_EQ(update.requests.pairingPort, 37989);
   }
+#endif
 
   /**
    * @brief Show connection progress from a host context menu and retain the result until dismissed.

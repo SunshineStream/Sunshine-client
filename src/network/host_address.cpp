@@ -6,6 +6,8 @@
 #include "src/network/host_address.h"
 
 // standard includes
+#include <algorithm>
+#include <cctype>
 #include <charconv>
 
 #if defined(NXDK)
@@ -59,6 +61,10 @@ namespace network {
       return {};
     }
     std::string result(text);
+    // lwIP prints uppercase hex. Saved and discovered endpoints must compare identically across platforms.
+    std::transform(result.begin(), result.end(), result.begin(), [](unsigned char digit) {
+      return static_cast<char>(std::tolower(digit));
+    });
     if (interfaceIndex != 0 && IN6_IS_ADDR_LINKLOCAL(&address)) {
       result += '%' + std::to_string(interfaceIndex);
     }

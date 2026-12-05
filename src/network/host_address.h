@@ -32,7 +32,7 @@ namespace network {
    * @brief Format an IPv6 address and preserve the interface of a link-local address.
    * @param address IPv6 address bytes.
    * @param interfaceIndex Scope index supplied by the socket or discovery adapter.
-   * @return Canonical literal, or an empty string on failure.
+   * @return Canonical lowercase literal, or an empty string on failure.
    */
   std::string format_ipv6_address(const in6_addr &address, uint32_t interfaceIndex);
 
