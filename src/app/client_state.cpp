@@ -3154,8 +3154,7 @@ namespace app {
     std::string normalizedAddress;
     uint16_t parsedPort = 0;
     std::string validationError;
-    const bool draftIsValid = normalize_add_host_inputs(state, &normalizedAddress, &parsedPort, &validationError);
-    if (!draftIsValid && (activatedItemId == "test-connection" || activatedItemId == "save-host" || activatedItemId == "start-pairing")) {
+    if (const bool draftIsValid = normalize_add_host_inputs(state, &normalizedAddress, &parsedPort, &validationError); !draftIsValid && (activatedItemId == "test-connection" || activatedItemId == "save-host" || activatedItemId == "start-pairing")) {
       apply_add_host_validation_error(state, validationError);
       return;
     }
