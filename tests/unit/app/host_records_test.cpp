@@ -208,6 +208,18 @@ namespace {
     EXPECT_EQ(reloaded.records.front().identity.alternateAddress, host.identity.alternateAddress);
   }
 
+  /** @brief Persist explicitly entered addresses separately from the currently selected endpoint. */
+  TEST(HostRecordsTest, RoundTripsTheOriginalManualAddress) {
+    app::HostRecord host {"Archer", "192.0.2.10"};
+    host.registration.manualAddress = "192.0.2.20";
+    const auto reloaded = app::parse_host_records(app::serialize_host_records({host}));
+    ASSERT_TRUE(reloaded.errors.empty());
+    ASSERT_EQ(reloaded.records.size(), 1U);
+    EXPECT_EQ(reloaded.records.front().address, host.address);
+    EXPECT_EQ(reloaded.records.front().registration.manualAddress, host.registration.manualAddress);
+    EXPECT_EQ(reloaded.records.front().registration.source, app::HostSource::saved);
+  }
+
   /** @brief Preserve a paired host, its scoped endpoint and its verified alternate across reloads. */
   TEST(HostRecordsTest, RoundTripsPinnedDualStackHost) {
     app::HostRecord host {"Office", app::normalize_host_address("[FE80:0:0:0::2%7]"), 37989, app::PairingState::paired};

@@ -872,8 +872,13 @@ namespace {
   std::size_t modal_action_count(const app::ClientState &state) {
     switch (state.modal.id) {
       case app::ModalId::host_actions:
-        if (const auto *host = app::selected_host(state); host != nullptr && host->pairingState == app::PairingState::paired) {
-          return 5U;
+        if (const auto *host = app::selected_host(state); host != nullptr) {
+          if (host->is_discovery_only()) {
+            return 3U;
+          }
+          if (host->pairingState == app::PairingState::paired) {
+            return 5U;
+          }
         }
         return 4U;
       case app::ModalId::app_actions:
@@ -1138,7 +1143,7 @@ namespace {
    */
   app::HostRecord make_host_record(const std::string &address, uint16_t port) {
     app::HostRecord host {app::build_default_host_display_name(address), address, port};
-    host.manualAddress = address;
+    host.registration.manualAddress = address;
     return host;
   }
 
@@ -1449,7 +1454,7 @@ namespace {
    * @param update Update structure that receives deletion work.
    */
   void delete_selected_host(app::ClientState &state, app::AppUpdate *update) {
-    if (update == nullptr || state.hosts.selectedHostIndex >= state.hosts.items.size()) {
+    if (update == nullptr || state.hosts.selectedHostIndex >= state.hosts.items.size() || state.hosts.items[state.hosts.selectedHostIndex].is_discovery_only()) {
       return;
     }
 
@@ -1576,7 +1581,9 @@ namespace {
       return true;
     }
 
-    switch (state.modal.selectedActionIndex % modal_action_count(state)) {
+    const auto selectedAction = state.modal.selectedActionIndex % modal_action_count(state);
+    const auto action = selectedAction + (host->is_discovery_only() && selectedAction >= 2U ? 1U : 0U);
+    switch (action) {
       case 0:
         close_modal_and_mark_closed(state, update);
         if (host->pairingState == app::PairingState::paired) {
@@ -2102,54 +2109,72 @@ namespace app {
     }
   }
 
-  bool merge_discovered_host(ClientState &state, std::string displayName, const std::string &address, uint16_t port) {
+  HostRecord *merge_discovered_host(ClientState &state, std::string_view displayName, std::string_view address, uint16_t port, std::string_view uuid) {
     const std::string normalizedAddress = normalize_host_address(address);
     if (normalizedAddress.empty()) {
-      return false;
+      return nullptr;
     }
 
     const uint16_t effectivePort = effective_host_port(port);
     const uint16_t storedPort = effectivePort == DEFAULT_HOST_PORT ? 0 : effectivePort;
-    if (std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [&](const HostRecord &host) {
-          return host.identity.alternateAddress == normalizedAddress && effective_host_port(host.port) == effectivePort;
+    auto &hosts = state.hosts.items;
+    if (std::any_of(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
+          return !host.is_discovery_only() && effective_host_port(host.port) == effectivePort &&
+                 (host.address == normalizedAddress || host.identity.alternateAddress == normalizedAddress ||
+                  (host.identity.certificateFingerprint.empty() && host.reachability == HostReachability::online && !uuid.empty() && host.identity.uuid == uuid));
         })) {
-      return false;
+      return nullptr;
     }
-    if (HostRecord *host = find_host_by_endpoint(state.hosts.items, normalizedAddress, effectivePort); host != nullptr) {
-      bool persistedMetadataChanged = false;
-      if (const std::string defaultDisplayName = build_default_host_display_name(host->address); !displayName.empty() && (host->displayName.empty() || host->displayName == defaultDisplayName)) {
-        persistedMetadataChanged = host->displayName != displayName;
-        host->displayName = std::move(displayName);
-      }
-      host->reachability = HostReachability::online;
-      if (host->manualAddress.empty()) {
-        host->manualAddress = normalizedAddress;
-      }
-      if (host->resolvedHttpPort == 0U || host->resolvedHttpPort == DEFAULT_HOST_PORT) {
-        host->resolvedHttpPort = effectivePort;
-      }
-      state.hosts.dirty = state.hosts.dirty || persistedMetadataChanged;
-      return persistedMetadataChanged;
+    auto matching = std::find_if(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
+      return host.is_discovery_only() && !uuid.empty() && host.identity.uuid == uuid && effective_host_port(host.port) == effectivePort;
+    });
+    if (matching == hosts.end()) {
+      matching = std::find_if(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
+        return host.is_discovery_only() && host_matches_endpoint(host, normalizedAddress, effectivePort);
+      });
     }
+    if (matching != hosts.end() && matching->reachability == HostReachability::online && matching->address != normalizedAddress) {
+      return nullptr;
+    }
+    if (matching == hosts.end()) {
+      const bool wasEmpty = hosts.empty();
+      matching = hosts.insert(hosts.end(), HostRecord {{}, normalizedAddress, storedPort});
+      matching->registration.source = HostSource::discovered;
+      state.hosts.loaded = true;
+      if (wasEmpty && state.shell.activeScreen == ScreenId::hosts) {
+        reset_hosts_home_selection(state);
+      }
+    }
+    matching->address = normalizedAddress;
+    matching->displayName = displayName.empty() ? build_default_host_display_name(normalizedAddress) : std::string(displayName);
+    matching->identity.uuid = uuid;
+    matching->reachability = HostReachability::online;
+    matching->resolvedHttpPort = effectivePort;
+    return &*matching;
+  }
 
-    HostRecord discoveredHost = make_host_record(normalizedAddress, storedPort);
-    if (!displayName.empty()) {
-      discoveredHost.displayName = std::move(displayName);
+  void begin_discovery_refresh(ClientState &state) {
+    for (auto &host : state.hosts.items) {
+      if (host.is_discovery_only()) {
+        host.reachability = HostReachability::offline;
+      }
     }
-    discoveredHost.reachability = HostReachability::online;
-    discoveredHost.manualAddress = normalizedAddress;
-    discoveredHost.resolvedHttpPort = effectivePort;
+  }
 
-    const bool wasEmpty = state.hosts.items.empty();
-    state.hosts.items.push_back(std::move(discoveredHost));
-    state.hosts.loaded = true;
-    state.hosts.dirty = true;
-    if (wasEmpty && state.shell.activeScreen == ScreenId::hosts) {
-      state.hosts.focusArea = HostsFocusArea::grid;
-      state.hosts.selectedHostIndex = 0U;
+  void finish_discovery_refresh(ClientState &state) {
+    const auto is_expired = [](const HostRecord &host) {
+      return host.is_discovery_only() && host.reachability == HostReachability::offline;
+    };
+    auto &hosts = state.hosts.items;
+    if (state.hosts.selectedHostIndex < hosts.size()) {
+      const auto selected = hosts.begin() + static_cast<std::ptrdiff_t>(state.hosts.selectedHostIndex);
+      if (is_expired(*selected) && (state.modal.id == ModalId::host_actions || state.modal.id == ModalId::host_details)) {
+        close_modal(state);
+      }
+      state.hosts.selectedHostIndex -= static_cast<std::size_t>(std::count_if(hosts.begin(), selected, is_expired));
     }
+    hosts.erase(std::remove_if(hosts.begin(), hosts.end(), is_expired), hosts.end());
     clamp_selected_host_index(state);
-    return true;
   }
 
   HostRecord *reconcile_verified_host_endpoint(ClientState &state, const std::string &address, uint16_t port, std::string_view fingerprint, std::string_view uuid) {
@@ -2261,6 +2286,7 @@ namespace app {
 
     if (success) {
       clear_deleted_host_pairing(state, address, port);
+      host->registration.source = HostSource::saved;
       if (!serverCertificateFingerprint.empty()) {
         if (host->identity.certificateFingerprint != serverCertificateFingerprint) {
           host->identity.alternateAddress.clear();
@@ -3123,13 +3149,18 @@ namespace app {
         apply_add_host_validation_error(state, validationError);
         return;
       }
-      if (find_host_by_endpoint(state.hosts.items, normalizedAddress, parsedPort) != nullptr) {
+      auto *host = find_host_by_endpoint(state.hosts.items, normalizedAddress, parsedPort);
+      if (host != nullptr && !host->is_discovery_only()) {
         apply_add_host_validation_error(state, "That host is already saved");
         return;
       }
 
-      state.hosts.items.push_back(make_host_record(normalizedAddress, parsedPort));
-      state.hosts.selectedHostIndex = state.hosts.items.size() - 1U;
+      if (host == nullptr) {
+        state.hosts.items.push_back(make_host_record(normalizedAddress, parsedPort));
+        host = &state.hosts.items.back();
+      }
+      host->registration = {HostSource::saved, normalizedAddress};
+      state.hosts.selectedHostIndex = static_cast<std::size_t>(host - state.hosts.items.data());
       state.hosts.focusArea = HostsFocusArea::grid;
       state.hosts.dirty = true;
       update->persistence.hostsChanged = true;
@@ -3146,13 +3177,18 @@ namespace app {
         return;
       }
 
-      const HostRecord *host = find_host_by_endpoint(state.hosts.items, normalizedAddress, parsedPort);
+      HostRecord *host = find_host_by_endpoint(state.hosts.items, normalizedAddress, parsedPort);
       if (host == nullptr) {
         state.hosts.items.push_back(make_host_record(normalizedAddress, parsedPort));
         state.hosts.selectedHostIndex = state.hosts.items.size() - 1U;
         state.hosts.dirty = true;
         update->persistence.hostsChanged = true;
         host = &state.hosts.items.back();
+      }
+      if (host->registration.source != HostSource::saved || host->registration.manualAddress.empty()) {
+        host->registration = {HostSource::saved, normalizedAddress};
+        state.hosts.dirty = true;
+        update->persistence.hostsChanged = true;
       }
 
       request_host_pairing(state, *host, update);

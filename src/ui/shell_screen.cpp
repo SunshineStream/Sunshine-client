@@ -2635,7 +2635,6 @@ namespace {
     host->localAddress = serverInfo.localAddress;
     host->remoteAddress = serverInfo.remoteAddress;
     host->ipv6Address = serverInfo.ipv6Address;
-    host->manualAddress = address;
     host->macAddress = serverInfo.macAddress;
     host->resolvedHttpPort = serverInfo.httpPort;
     host->httpsPort = serverInfo.httpsPort;
@@ -2680,38 +2679,50 @@ namespace {
   }
 
   /**
-   * @brief Apply a probe to its saved endpoint or to the host authenticated at a new endpoint.
+   * @brief Apply status and pairing metadata to the matching host record.
+   * @param state Client state that owns the host list.
+   * @param host Matched host that owns the endpoint.
+   * @param serverInfo Status and optional HTTPS certificate proof.
+   */
+  void apply_server_info_to_record(app::ClientState &state, app::HostRecord &host, const network::HostPairingServerInfo &serverInfo) {
+    if (!host.identity.certificateFingerprint.empty() && host.identity.certificateFingerprint != serverInfo.serverCertificateFingerprint) {
+      return;
+    }
+    bool persistedMetadataChanged = false;
+    if (host.identity.certificateFingerprint.empty() || (serverInfo.pairingStatusCurrentClient && (host.identity.uuid.empty() || serverInfo.uuid == host.identity.uuid))) {
+      const bool learnedIdentity = !host.identity.certificateFingerprint.empty() && host.identity.uuid != serverInfo.uuid;
+      persistedMetadataChanged = update_host_metadata_from_server_info(&host, host.address, serverInfo) || learnedIdentity;
+    } else {
+      host.reachability = app::HostReachability::online;
+    }
+    if (!host.is_discovery_only()) {
+      persistedMetadataChanged = update_host_pairing_from_server_info(state, &host, host.address, host.port, serverInfo) || persistedMetadataChanged;
+      state.hosts.dirty = state.hosts.dirty || persistedMetadataChanged;
+    }
+  }
+
+  /**
+   * @brief Apply a probe to a saved or discovered host at the responding endpoint.
    * @param state Client host records.
    * @param address Endpoint that answered the probe.
    * @param port HTTP port of the responding instance.
    * @param serverInfo Status and optional HTTPS certificate proof.
-   * @return True when the result belongs to a known host.
+   * @param discoveredName Advertisement name when the endpoint was found automatically.
+   * @return True when the result belongs to a known host or creates a discovery tile.
    */
-  bool apply_server_info_to_host(app::ClientState &state, const std::string &address, uint16_t port, const network::HostPairingServerInfo &serverInfo) {
-    const auto apply_to_host = [&](app::HostRecord &host) {
-      if (!host.identity.certificateFingerprint.empty() && host.identity.certificateFingerprint != serverInfo.serverCertificateFingerprint) {
-        return;
-      }
-      bool persistedMetadataChanged = false;
-      if (host.identity.certificateFingerprint.empty() || (serverInfo.pairingStatusCurrentClient && (host.identity.uuid.empty() || serverInfo.uuid == host.identity.uuid))) {
-        const bool learnedIdentity = !host.identity.certificateFingerprint.empty() && host.identity.uuid != serverInfo.uuid;
-        persistedMetadataChanged = update_host_metadata_from_server_info(&host, host.address, serverInfo) || learnedIdentity;
-      } else {
-        host.reachability = app::HostReachability::online;
-      }
-      persistedMetadataChanged = update_host_pairing_from_server_info(state, &host, host.address, host.port, serverInfo) || persistedMetadataChanged;
-      state.hosts.dirty = state.hosts.dirty || persistedMetadataChanged;
-    };
-
+  bool apply_server_info_to_host(app::ClientState &state, const std::string &address, uint16_t port, const network::HostPairingServerInfo &serverInfo, std::string_view discoveredName = {}) {
     if (serverInfo.pairingStatusCurrentClient) {
       if (auto *host = app::reconcile_verified_host_endpoint(state, address, port, serverInfo.serverCertificateFingerprint, serverInfo.uuid); host != nullptr) {
-        apply_to_host(*host);
+        apply_server_info_to_record(state, *host, serverInfo);
         return true;
       }
     }
     for (app::HostRecord &host : state.hosts.items) {
+      if (!discoveredName.empty() && host.is_discovery_only()) {
+        continue;
+      }
       if (app::host_matches_endpoint(host, address, port)) {
-        apply_to_host(host);
+        apply_server_info_to_record(state, host, serverInfo);
         return true;
       }
       if (host.identity.alternateAddress == address && app::effective_host_port(host.port) == app::effective_host_port(port)) {
@@ -2720,8 +2731,15 @@ namespace {
     }
 
     if (state.hosts.activeLoaded && app::host_matches_endpoint(state.hosts.active, address, port)) {
-      apply_to_host(state.hosts.active);
+      apply_server_info_to_record(state, state.hosts.active, serverInfo);
       return true;
+    }
+    if (!discoveredName.empty()) {
+      const auto name = serverInfo.hostName.empty() ? discoveredName : std::string_view(serverInfo.hostName);
+      if (auto *host = app::merge_discovered_host(state, name, address, port, serverInfo.uuid); host != nullptr) {
+        apply_server_info_to_record(state, *host, serverInfo);
+        return true;
+      }
     }
     return false;
   }
@@ -3046,7 +3064,7 @@ namespace {
     };
 
     std::vector<ui::HostProbeResult> discoveryResults;  ///< Candidate results deferred until saved endpoints report.
-    std::vector<network::DiscoveredHost> pendingDiscovery;  ///< New endpoints waiting for their first probe.
+    std::optional<std::vector<network::DiscoveredHost>> pendingDiscovery;  ///< Latest successful sweep waiting for a probe round, including an empty sweep.
     std::vector<std::unique_ptr<ProbeWorkerState>> workers;
     network::PairingIdentity clientIdentity;
     bool clientIdentityAvailable = false;
@@ -3251,7 +3269,6 @@ namespace {
       }
 
       host.reachability = app::HostReachability::offline;
-      host.manualAddress = address;
       return true;
     }
 
@@ -3435,7 +3452,6 @@ namespace {
       for (app::HostRecord &mutableHost : state.hosts.items) {
         if (mutableHost.address == address && app::effective_host_port(mutableHost.port) == app::effective_host_port(port)) {
           mutableHost.reachability = app::HostReachability::offline;
-          mutableHost.manualAddress = address;
           break;
         }
       }
@@ -3506,14 +3522,13 @@ namespace {
   }
 
   /**
-   * @brief Apply discovered hosts and save any changes to persistent host records.
+   * @brief Stage a successful sweep for reachability checks before changing host tiles.
    * @param state Client state receiving discovered hosts.
    * @param task Discovery worker state.
    * @param probeTask Worker state for authenticating previously unknown endpoints.
    * @param nextHostProbeTick Receives the next scheduled probe time.
-   * @param feedback Repaints the shell during the save.
    */
-  void finish_host_discovery_task_if_ready(app::ClientState &state, HostDiscoveryTaskState *task, HostProbeTaskState &probeTask, Uint32 *nextHostProbeTick, const ShellSaveFeedback &feedback) {
+  void finish_host_discovery_task_if_ready(const app::ClientState &state, HostDiscoveryTaskState *task, HostProbeTaskState &probeTask, Uint32 *nextHostProbeTick) {
     if (task == nullptr || task->thread == nullptr || !task->completed.load()) {
       return;
     }
@@ -3536,37 +3551,51 @@ namespace {
       return;
     }
 
-    const bool hasPinnedHosts = std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [](const app::HostRecord &host) {
-      return !host.identity.certificateFingerprint.empty();
-    });
-    for (const network::DiscoveredHost &host : discoveredHosts) {
-      if (!hasPinnedHosts) {
-        app::merge_discovered_host(state, host.displayName, host.address, host.port);
-        continue;
-      }
-      const bool known = std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [&](const app::HostRecord &saved) {
-        return app::host_matches_endpoint(saved, host.address, host.port) ||
-               (saved.identity.alternateAddress == host.address && app::effective_host_port(saved.port) == app::effective_host_port(host.port));
-      });
-      const bool pending = std::any_of(probeTask.pendingDiscovery.begin(), probeTask.pendingDiscovery.end(), [&](const network::DiscoveredHost &queued) {
-        return queued.address == host.address && queued.port == host.port;
-      });
-      if (!known && !pending) {
-        probeTask.pendingDiscovery.push_back(host);
-      }
-    }
-
     if (!discoveredHosts.empty()) {
       logging::debug("hosts", "Auto discovery found " + std::to_string(discoveredHosts.size()) + " GameStream-compatible host(s)");
-      if (nextHostProbeTick != nullptr) {
-        *nextHostProbeTick = 0U;
-      }
     } else {
       logging::info("hosts", "Auto discovery completed without finding any GameStream-compatible hosts. If you are using xemu's default user-mode network, use TAP networking or add the host manually.");
     }
-    if (!hasPinnedHosts && state.hosts.dirty) {
-      persist_hosts(state, feedback);
+    // This round already checks saved endpoints. Leave discovery probes for new or temporary routes.
+    discoveredHosts.erase(std::remove_if(discoveredHosts.begin(), discoveredHosts.end(), [&](const network::DiscoveredHost &endpoint) {
+                            return std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [&](const app::HostRecord &host) {
+                              return !host.is_discovery_only() && app::effective_host_port(host.port) == app::effective_host_port(endpoint.port) &&
+                                     (host.address == endpoint.address || host.identity.alternateAddress == endpoint.address);
+                            });
+                          }),
+                          discoveredHosts.end());
+
+    // A missed multicast reply is not an offline result. Probe the last reachable route too.
+    for (const auto &host : state.hosts.items) {
+      if (host.is_discovery_only() && std::none_of(discoveredHosts.begin(), discoveredHosts.end(), [&](const network::DiscoveredHost &endpoint) {
+            return app::host_matches_endpoint(host, endpoint.address, endpoint.port);
+          })) {
+        discoveredHosts.push_back({host.displayName, host.address, host.port});
+      }
     }
+    probeTask.pendingDiscovery = std::move(discoveredHosts);
+    if (nextHostProbeTick != nullptr) {
+      *nextHostProbeTick = 0U;
+    }
+  }
+
+  /**
+   * @brief Refresh discovery-only tiles from a single completed set of probes.
+   * @param state Client host list to refresh.
+   * @param results Probed advertisements, including unreachable addresses.
+   */
+  void apply_discovery_sweep(app::ClientState &state, std::vector<ui::HostProbeResult> &results) {
+    app::begin_discovery_refresh(state);
+    // Reuse the selected route if it still responds, before considering another address for that host.
+    std::stable_partition(results.begin(), results.end(), [&](const ui::HostProbeResult &result) {
+      return result.success && app::contains_host_address(state.hosts.items, result.address, result.port);
+    });
+    for (const auto &result : results) {
+      if (result.success) {
+        apply_server_info_to_host(state, result.address, result.port, result.serverInfo, result.discoveredName);
+      }
+    }
+    app::finish_discovery_refresh(state);
   }
 
   /**
@@ -3586,14 +3615,10 @@ namespace {
     });
     task->discoveryResults.insert(task->discoveryResults.end(), std::make_move_iterator(firstCandidate), std::make_move_iterator(results.end()));
     results.erase(firstCandidate, results.end());
-    if (roundComplete) {
-      results.insert(results.end(), std::make_move_iterator(task->discoveryResults.begin()), std::make_move_iterator(task->discoveryResults.end()));
-      task->discoveryResults.clear();
-    }
     const bool applyResults = state.shell.activeScreen == app::ScreenId::hosts && state.hosts.loaded;
     for (const ui::HostProbeResult &result : results) {
       if (!result.success) {
-        if (applyResults && result.discoveredName.empty()) {
+        if (applyResults) {
           mark_host_offline(state, result.address, result.port);
         }
         ++task->offlineCount;
@@ -3603,13 +3628,17 @@ namespace {
         if (!result.previousAddress.empty()) {
           mark_host_offline(state, result.previousAddress, result.port);
         }
-        if (const bool known = apply_server_info_to_host(state, result.address, result.port, result.serverInfo); !known && !result.discoveredName.empty()) {
-          app::merge_discovered_host(state, result.discoveredName, result.address, result.port);
-          apply_server_info_to_host(state, result.address, result.port, result.serverInfo);
-        }
+        apply_server_info_to_host(state, result.address, result.port, result.serverInfo);
         task->metadataChanged = task->metadataChanged || state.hosts.dirty;
       }
       ++task->onlineCount;
+    }
+    if (roundComplete && !task->discoveryResults.empty()) {
+      if (applyResults) {
+        apply_discovery_sweep(state, task->discoveryResults);
+        task->metadataChanged = task->metadataChanged || state.hosts.dirty;
+      }
+      task->discoveryResults.clear();
     }
   }
 
@@ -3660,7 +3689,7 @@ namespace {
     reset_host_probe_task(task);
   }
 
-  void start_host_probe_task_if_needed(const app::ClientState &state, HostProbeTaskState *task, Uint32 now, Uint32 *nextHostProbeTick) {
+  void start_host_probe_task_if_needed(app::ClientState &state, HostProbeTaskState *task, Uint32 now, Uint32 *nextHostProbeTick) {
     if (task == nullptr || host_probe_task_is_active(*task) || state.shell.activeScreen != app::ScreenId::hosts || !state.hosts.loaded || !network::runtime_network_ready()) {
       return;
     }
@@ -3669,10 +3698,22 @@ namespace {
     }
 
     reset_host_probe_task(task);
+    if (nextHostProbeTick != nullptr) {
+      *nextHostProbeTick = now + HOST_PROBE_REFRESH_INTERVAL_MILLISECONDS;
+    }
+    auto pendingDiscovery = std::exchange(task->pendingDiscovery, std::nullopt);
+    if (pendingDiscovery && pendingDiscovery->empty()) {
+      apply_discovery_sweep(state, task->discoveryResults);
+    }
+    const auto savedCount = std::count_if(state.hosts.items.begin(), state.hosts.items.end(), [](const app::HostRecord &host) {
+      return !host.is_discovery_only();
+    });
+    const auto targetCount = static_cast<std::size_t>(savedCount) + (pendingDiscovery ? pendingDiscovery->size() : 0U);
+    if (targetCount == 0U) {
+      return;
+    }
     task->clientIdentityAvailable = try_load_saved_pairing_identity(&task->clientIdentity);
-    auto pendingDiscovery = std::move(task->pendingDiscovery);
-    task->pendingDiscovery.clear();
-    ui::begin_host_probe_result_round(&task->resultQueue, state.hosts.items.size() + pendingDiscovery.size());
+    ui::begin_host_probe_result_round(&task->resultQueue, targetCount);
     const auto start_probe = [&](std::unique_ptr<HostProbeTaskState::ProbeWorkerState> worker) {
       worker->clientIdentity = task->clientIdentityAvailable ? &task->clientIdentity : nullptr;
       worker->resultQueue = &task->resultQueue;
@@ -3686,6 +3727,9 @@ namespace {
       task->workers.push_back(std::move(worker));
     };
     for (const app::HostRecord &host : state.hosts.items) {
+      if (host.is_discovery_only()) {
+        continue;
+      }
       auto worker = std::make_unique<HostProbeTaskState::ProbeWorkerState>();
       worker->address = host.address;
       worker->port = app::effective_host_port(host.port);
@@ -3693,20 +3737,17 @@ namespace {
       worker->serverCertificateFingerprint = host.identity.certificateFingerprint;
       start_probe(std::move(worker));
     }
-    for (auto &candidate : pendingDiscovery) {
-      auto worker = std::make_unique<HostProbeTaskState::ProbeWorkerState>();
-      worker->address = std::move(candidate.address);
-      worker->port = app::effective_host_port(candidate.port);
-      worker->discoveredName = std::move(candidate.displayName);
-      start_probe(std::move(worker));
+    if (pendingDiscovery) {
+      for (auto &candidate : *pendingDiscovery) {
+        auto worker = std::make_unique<HostProbeTaskState::ProbeWorkerState>();
+        worker->address = std::move(candidate.address);
+        worker->port = app::effective_host_port(candidate.port);
+        worker->discoveredName = std::move(candidate.displayName);
+        start_probe(std::move(worker));
+      }
     }
     if (task->workers.empty()) {
       reset_host_probe_task(task);
-      return;
-    }
-
-    if (nextHostProbeTick != nullptr) {
-      *nextHostProbeTick = now + HOST_PROBE_REFRESH_INTERVAL_MILLISECONDS;
     }
   }
 
@@ -5836,7 +5877,7 @@ namespace {
     finish_app_list_task_if_ready(state, &runtime->appListTask, runtime->saveFeedback);
     finish_app_quit_task(state, runtime->appQuitTask, runtime->saveFeedback);
     collect_app_art_task(state, &runtime->appArtTask, &resources->coverArtTextureCache);
-    finish_host_discovery_task_if_ready(state, &runtime->hostDiscoveryTask, runtime->hostProbeTask, &runtime->nextHostProbeTick, runtime->saveFeedback);
+    finish_host_discovery_task_if_ready(state, &runtime->hostDiscoveryTask, runtime->hostProbeTask, &runtime->nextHostProbeTick);
     finish_host_probe_task_if_ready(state, &runtime->hostProbeTask, runtime->saveFeedback);
   }
 
@@ -5954,7 +5995,7 @@ namespace {
     }
 
     initialize_shell_runtime(state, runtime);
-    finish_host_discovery_task_if_ready(state, &runtime->hostDiscoveryTask, runtime->hostProbeTask, &runtime->nextHostProbeTick, runtime->saveFeedback);
+    finish_host_discovery_task_if_ready(state, &runtime->hostDiscoveryTask, runtime->hostProbeTask, &runtime->nextHostProbeTick);
     finish_host_probe_task_if_ready(state, &runtime->hostProbeTask, runtime->saveFeedback);
     app::AppUpdate settingsUpdate {};
     settingsUpdate.persistence.settingsChanged = state.settings.dirty;

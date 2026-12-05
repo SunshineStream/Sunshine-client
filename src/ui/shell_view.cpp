@@ -518,13 +518,16 @@ namespace {
 
   void fill_host_actions_modal_view(const app::ClientState &state, ui::ShellViewModel *viewModel) {
     viewModel->modal.title = "Host Actions";
+    const auto *host = app::selected_host(state);
     viewModel->modal.actions = {
       {"view-all-apps", "View all apps", true, state.modal.selectedActionIndex == 0U, false},
       {"test-connection", "Test Network Connection", true, state.modal.selectedActionIndex == 1U, false},
-      {"delete-host", "Delete PC", true, state.modal.selectedActionIndex == 2U, false},
-      {"view-host-details", "View Details", true, state.modal.selectedActionIndex == 3U, false},
     };
-    if (const auto *host = app::selected_host(state); host != nullptr && host->pairingState == app::PairingState::paired) {
+    if (host != nullptr && !host->is_discovery_only()) {
+      viewModel->modal.actions.push_back({"delete-host", "Delete PC", true, state.modal.selectedActionIndex == 2U, false});
+    }
+    viewModel->modal.actions.push_back({"view-host-details", "View Details", true, state.modal.selectedActionIndex == viewModel->modal.actions.size(), false});
+    if (host != nullptr && host->pairingState == app::PairingState::paired) {
       viewModel->modal.actions.push_back({"pair-again", "Pair Again", true, state.modal.selectedActionIndex == 4U, false});
     }
   }
@@ -551,7 +554,7 @@ namespace {
       std::string("Local Address: ") + (host->localAddress.empty() ? "NULL" : host->localAddress),
       std::string("Remote Address: ") + (host->remoteAddress.empty() ? "NULL" : host->remoteAddress),
       std::string("IPv6 Address: ") + (host->ipv6Address.empty() ? "NULL" : host->ipv6Address),
-      std::string("Manual Address: ") + (host->manualAddress.empty() ? host->address : host->manualAddress),
+      std::string("Manual Address: ") + (host->registration.manualAddress.empty() ? "NULL" : host->registration.manualAddress),
       std::string("MAC Address: ") + (host->macAddress.empty() ? "NULL" : host->macAddress),
       std::string("Pair State: ") + (host->pairingState == app::PairingState::paired ? "PAIRED" : "NOT_PAIRED"),
       "Running Game ID: " + std::to_string(host->runningGameId),

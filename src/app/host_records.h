@@ -62,8 +62,20 @@ namespace app {
     std::string alternateAddress;  ///< Verified address in the other IP family at the same HTTP port.
   };
 
+  /** @brief How a host entered the browser and whether it was explicitly saved. */
+  enum class HostSource {
+    saved,  ///< Manually saved or successfully paired.
+    discovered,  ///< Temporary result of automatic discovery.
+  };
+
+  /** @brief Saved input and discovery provenance for a host record. */
+  struct HostRegistration {
+    HostSource source = HostSource::saved;  ///< Lifecycle of this record.
+    std::string manualAddress;  ///< Original address the user entered, if known.
+  };
+
   /**
-   * @brief Manual host record shown in the shell.
+   * @brief Saved or temporarily discovered host shown in the shell.
    */
   struct HostRecord {
     std::string displayName;  ///< User-facing host label shown in the shell.
@@ -75,7 +87,7 @@ namespace app {
     std::string localAddress;  ///< Reported LAN address from the host status response.
     std::string remoteAddress;  ///< Reported WAN address from the host status response.
     std::string ipv6Address;  ///< Reported IPv6 address from the host status response.
-    std::string manualAddress;  ///< Original manually entered address, when different from address.
+    HostRegistration registration;  ///< Saved input and discovery provenance.
     std::string macAddress;  ///< Reported MAC address for the host.
     uint16_t httpsPort = 0;  ///< HTTPS port reported by the host for asset requests.
     uint32_t runningGameId = 0;  ///< Currently running app identifier, or zero when idle.
@@ -86,6 +98,14 @@ namespace app {
     uint64_t appListContentHash = 0;  ///< Stable hash of the last fetched app list contents.
     uint32_t lastAppListRefreshTick = 0;  ///< Tick count for the most recent app list refresh.
     HostIdentity identity;  ///< Server identity used for endpoint verification and rediscovery.
+
+    /**
+     * @brief Check whether this tile is temporary.
+     * @return True when the tile is neither manually saved nor paired.
+     */
+    [[nodiscard]] bool is_discovery_only() const {
+      return registration.source == HostSource::discovered;
+    }
   };
 
   /**

@@ -460,8 +460,10 @@ namespace app {
     }
 
     const std::vector<std::string_view> fields = split_string_view(line, '\t');
-    if (fields.size() != 6U && fields.size() != 9U) {
-      result->errors.push_back("Line " + std::to_string(lineNumber) + " must contain six or nine tab-separated fields");
+    const bool hasIdentity = fields.size() == 9U || fields.size() == 10U;
+    const bool hasRegistration = fields.size() == 7U || fields.size() == 10U;
+    if (fields.size() != 6U && !hasIdentity && !hasRegistration) {
+      result->errors.push_back("Line " + std::to_string(lineNumber) + " uses an unknown host record format");
       return;
     }
 
@@ -486,11 +488,18 @@ namespace app {
       port,
       pairingState,
     };
-    if (fields.size() == 9U) {
+    if (hasIdentity) {
       record.identity.certificateFingerprint = fields[6];
       record.identity.alternateAddress = fields[7];
       if (!percent_decode(fields[8], &record.identity.uuid)) {
         result->errors.push_back("Line " + std::to_string(lineNumber) + " contains a malformed authenticated instance ID");
+        return;
+      }
+    }
+    if (hasRegistration && !fields.back().empty()) {
+      record.registration.manualAddress = normalize_host_address(fields.back());
+      if (record.registration.manualAddress.empty()) {
+        result->errors.push_back("Line " + std::to_string(lineNumber) + " uses an invalid manual address");
         return;
       }
     }
@@ -521,7 +530,7 @@ namespace app {
     std::string serializedRecords;
 
     for (const HostRecord &record : records) {
-      if (std::string errorMessage; !validate_host_record(record, &errorMessage)) {
+      if (record.is_discovery_only() || !validate_host_record(record)) {
         continue;
       }
 
@@ -545,6 +554,10 @@ namespace app {
         serializedRecords += record.identity.alternateAddress;
         serializedRecords += '\t';
         serializedRecords += percent_encode(record.identity.uuid);
+      }
+      if (!record.registration.manualAddress.empty()) {
+        serializedRecords += '\t';
+        serializedRecords += record.registration.manualAddress;
       }
       serializedRecords += '\n';
     }

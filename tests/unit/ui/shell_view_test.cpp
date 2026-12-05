@@ -759,7 +759,7 @@ namespace {
     host.identity.uuid = "uuid-123";
     host.localAddress = address;
     host.remoteAddress = test_support::kTestIpv4Addresses[test_support::kIpServerExternal];
-    host.manualAddress = address;
+    host.registration.manualAddress = address;
     host.macAddress = "00:11:22:33:44:55";
     host.httpsPort = test_support::kTestPorts[test_support::kPortResolvedHttps];
     app::replace_hosts(state, {host});
@@ -779,6 +779,24 @@ namespace {
     EXPECT_EQ(viewModel.modal.lines[1], "State: ONLINE");
     EXPECT_EQ(viewModel.modal.lines[2], "Active Address: " + std::string(address));
     EXPECT_EQ(viewModel.modal.lines[3], "UUID: uuid-123");
+  }
+
+  /** @brief Discovery-only tiles have no Delete PC action and show no manually entered address. */
+  TEST(ShellViewTest, DiscoveredHostActionsShowDetailsWithoutDelete) {
+    auto state = app::create_initial_state();
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", "192.0.2.10", app::DEFAULT_HOST_PORT, "archer"), nullptr);
+    app::handle_command(state, input::UiCommand::open_context_menu);
+    const auto actions = ui::build_shell_view_model(state, {}).modal.actions;
+    ASSERT_EQ(actions.size(), 3U);
+    EXPECT_EQ(actions.back().id, "view-host-details");
+
+    app::handle_command(state, input::UiCommand::move_up);
+    const auto update = app::handle_command(state, input::UiCommand::activate);
+    EXPECT_FALSE(update.persistence.hostDeleteCleanupRequested);
+    ASSERT_EQ(state.modal.id, app::ModalId::host_details);
+    const auto details = ui::build_shell_view_model(state, {}).modal.lines;
+    ASSERT_GE(details.size(), 8U);
+    EXPECT_EQ(details[7], "Manual Address: NULL");
   }
 
   TEST(ShellViewTest, BuildsDedicatedLogViewerModalState) {

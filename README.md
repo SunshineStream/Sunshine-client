@@ -150,6 +150,10 @@ The original Xbox client uses IPv4 for discovery and connections. Desktop, mobil
 also support IPv6. Enter an IPv6 literal under **IPv6 Address** and include the client interface
 index for a link-local address, as in `fe80::20%4`. Set Sunshine's `address_family` to `both` on the host.
 
+Discovery uses the name configured in Sunshine and groups reachable addresses for the same instance
+and HTTP port into one tile. A discovered PC disappears when it stops responding. Pair it or save its
+address with **Add Host** to keep it in the list when it goes offline.
+
 A host paired with this client can be rediscovered at a different address or port using the server
 certificate saved during PIN pairing. Clients with IPv6 support can use a verified alternate address
 on a dual-stack LAN if the primary address stops responding. Select **Pair Again** under **Host
