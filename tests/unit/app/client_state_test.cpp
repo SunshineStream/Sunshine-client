@@ -1504,6 +1504,34 @@ namespace {
     EXPECT_TRUE(state.hosts.activeLoaded);
   }
 
+  /** @brief An invalid port blocks endpoint actions while Cancel still discards the draft. */
+  TEST(ClientStateTest, AddHostRejectsInvalidPortsForEndpointActionsAndAllowsCancel) {
+    auto state = app::create_initial_state();
+    app::handle_command(state, input::UiCommand::activate);
+    ASSERT_EQ(state.shell.activeScreen, app::ScreenId::add_host);
+    state.addHostDraft.addressInput = test_support::kTestIpv4Addresses[test_support::kIpLivingRoom];
+    state.addHostDraft.portInput = "65536";
+    app::handle_command(state, input::UiCommand::none);
+
+    for (const auto action : {"test-connection", "save-host", "start-pairing"}) {
+      SCOPED_TRACE(action);
+      ASSERT_TRUE(state.menu.select_item_by_id(action));
+      state.addHostDraft.validationMessage.clear();
+      const auto update = app::handle_command(state, input::UiCommand::activate);
+      EXPECT_EQ(state.addHostDraft.validationMessage, "Enter a valid host port");
+      EXPECT_FALSE(update.requests.connectionTestRequested);
+      EXPECT_FALSE(update.requests.pairingRequested);
+      EXPECT_FALSE(update.persistence.hostsChanged);
+      EXPECT_EQ(state.shell.activeScreen, app::ScreenId::add_host);
+    }
+
+    ASSERT_TRUE(state.menu.select_item_by_id("cancel-add-host"));
+    app::handle_command(state, input::UiCommand::activate);
+    EXPECT_EQ(state.shell.activeScreen, app::ScreenId::hosts);
+    EXPECT_TRUE(state.addHostDraft.validationMessage.empty());
+    EXPECT_TRUE(state.hosts.empty());
+  }
+
 #ifdef NXDK
   /** @brief Keep IPv6 entry out of the original Xbox Add Host screen. */
   TEST(ClientStateTest, AddHostOmitsIpv6EntryOnXbox) {

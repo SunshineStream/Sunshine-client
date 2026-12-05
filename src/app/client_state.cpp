@@ -465,6 +465,29 @@ namespace {
     return iterator == hosts.end() ? nullptr : &(*iterator);
   }
 
+  /**
+   * @brief Check whether a saved record already represents a discovery result.
+   * @param host Record to match.
+   * @param address Normalized address reported by the probe.
+   * @param port Effective HTTP port.
+   * @param uuid Instance ID reported by the probe.
+   * @param fingerprint TLS peer certificate fingerprint, if available.
+   * @return True when the saved record accounts for the discovery result.
+   */
+  bool saved_host_matches_discovery(const app::HostRecord &host, std::string_view address, uint16_t port, std::string_view uuid, std::string_view fingerprint) {
+    if (host.is_discovery_only() || app::effective_host_port(host.port) != port) {
+      return false;
+    }
+    if (host.address == address || host.identity.alternateAddress == address) {
+      return true;
+    }
+    if (!host.identity.certificateFingerprint.empty()) {
+      // Sunshine still presents the pinned certificate when it denies a disabled client.
+      return host.identity.certificateFingerprint == fingerprint && (host.identity.uuid.empty() || host.identity.uuid == uuid);
+    }
+    return host.reachability == app::HostReachability::online && !uuid.empty() && host.identity.uuid == uuid;
+  }
+
   app::HostRecord *find_loaded_host_by_endpoint(app::ClientState &state, const std::string &address, uint16_t port) {
     if (app::HostRecord *host = find_host_by_endpoint(state.hosts.items, address, port); host != nullptr) {
       return host;
@@ -2119,17 +2142,7 @@ namespace app {
     const uint16_t storedPort = effectivePort == DEFAULT_HOST_PORT ? 0 : effectivePort;
     auto &hosts = state.hosts.items;
     if (std::any_of(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
-          if (host.is_discovery_only() || effective_host_port(host.port) != effectivePort) {
-            return false;
-          }
-          if (host.address == normalizedAddress || host.identity.alternateAddress == normalizedAddress) {
-            return true;
-          }
-          if (!host.identity.certificateFingerprint.empty()) {
-            // Sunshine still presents the pinned certificate when it denies a disabled client.
-            return host.identity.certificateFingerprint == fingerprint && (host.identity.uuid.empty() || host.identity.uuid == uuid);
-          }
-          return host.reachability == HostReachability::online && !uuid.empty() && host.identity.uuid == uuid;
+          return saved_host_matches_discovery(host, normalizedAddress, effectivePort, uuid, fingerprint);
         })) {
       return nullptr;
     }
@@ -3114,7 +3127,7 @@ namespace app {
   }
 
   /**
-   * @brief Handles activation of add-host screen menu actions.
+   * @brief Handle Add Host actions and validate the endpoint before testing, saving or pairing.
    *
    * @param state Client state containing the add-host draft.
    * @param activatedItemId Activated menu item identifier.
@@ -3142,21 +3155,17 @@ namespace app {
     uint16_t parsedPort = 0;
     std::string validationError;
     const bool draftIsValid = normalize_add_host_inputs(state, &normalizedAddress, &parsedPort, &validationError);
+    if (!draftIsValid && (activatedItemId == "test-connection" || activatedItemId == "save-host" || activatedItemId == "start-pairing")) {
+      apply_add_host_validation_error(state, validationError);
+      return;
+    }
     if (activatedItemId == "test-connection") {
-      if (!draftIsValid) {
-        apply_add_host_validation_error(state, validationError);
-        return;
-      }
       state.addHostDraft.validationMessage.clear();
       state.addHostDraft.connectionMessage = "Testing connection to " + (parsedPort == 0 ? normalizedAddress : network::format_host_endpoint(normalizedAddress, parsedPort)) + "...";
       request_connection_test(state, normalizedAddress, parsedPort, update);
       return;
     }
     if (activatedItemId == "save-host") {
-      if (!draftIsValid) {
-        apply_add_host_validation_error(state, validationError);
-        return;
-      }
       auto *host = find_host_by_endpoint(state.hosts.items, normalizedAddress, parsedPort);
       if (host != nullptr && !host->is_discovery_only()) {
         apply_add_host_validation_error(state, "That host is already saved");
@@ -3180,11 +3189,6 @@ namespace app {
       return;
     }
     if (activatedItemId == "start-pairing") {
-      if (!draftIsValid) {
-        apply_add_host_validation_error(state, validationError);
-        return;
-      }
-
       HostRecord *host = find_host_by_endpoint(state.hosts.items, normalizedAddress, parsedPort);
       if (host == nullptr) {
         state.hosts.items.push_back(make_host_record(normalizedAddress, parsedPort));
