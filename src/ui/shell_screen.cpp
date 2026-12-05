@@ -2414,40 +2414,6 @@ namespace {
     }
   }
 
-  app::HostRecord *find_persisted_host_record(std::vector<app::HostRecord> &hosts, const std::string &address, uint16_t port) {
-    const auto iterator = std::find_if(hosts.begin(), hosts.end(), [&address, port](const app::HostRecord &host) {
-      return app::host_matches_endpoint(host, address, port);
-    });
-    return iterator == hosts.end() ? nullptr : &(*iterator);
-  }
-
-  void merge_host_for_persistence(app::HostRecord *targetHost, const app::HostRecord &sourceHost) {
-    if (targetHost == nullptr) {
-      return;
-    }
-
-    targetHost->displayName = sourceHost.displayName;
-    targetHost->address = sourceHost.address;
-    targetHost->port = sourceHost.port;
-    targetHost->pairingState = sourceHost.pairingState;
-    targetHost->reachability = sourceHost.reachability;
-    targetHost->activeAddress = sourceHost.activeAddress;
-    targetHost->identity.uuid = sourceHost.identity.uuid;
-    targetHost->localAddress = sourceHost.localAddress;
-    targetHost->remoteAddress = sourceHost.remoteAddress;
-    targetHost->ipv6Address = sourceHost.ipv6Address;
-    targetHost->manualAddress = sourceHost.manualAddress;
-    targetHost->macAddress = sourceHost.macAddress;
-    targetHost->httpsPort = sourceHost.httpsPort;
-    targetHost->runningGameId = sourceHost.runningGameId;
-    targetHost->apps = sourceHost.apps;
-    targetHost->appListState = sourceHost.appListState;
-    targetHost->appListStatusMessage = sourceHost.appListStatusMessage;
-    targetHost->resolvedHttpPort = sourceHost.resolvedHttpPort;
-    targetHost->appListContentHash = sourceHost.appListContentHash;
-    targetHost->lastAppListRefreshTick = sourceHost.lastAppListRefreshTick;
-  }
-
   /**
    * @brief Restore the host browser from the demo fixture or saved records when reopened.
    * @param state Shell state that owns the visible hosts.
@@ -2528,11 +2494,7 @@ namespace {
         logging::warn("hosts", warning);
       }
       hostsToSave = loadedHosts.hosts;
-      if (app::HostRecord *host = find_persisted_host_record(hostsToSave, state.hosts.active.address, state.hosts.active.port); host != nullptr) {
-        merge_host_for_persistence(host, state.hosts.active);
-      } else {
-        hostsToSave.push_back(state.hosts.active);
-      }
+      app::update_saved_host(hostsToSave, state.hosts.active);
     } else {
       hostsToSave = state.hosts.items;
     }
@@ -3607,19 +3569,24 @@ namespace {
     }
   }
 
+  /**
+   * @brief Apply saved-host probes immediately and admit discovered endpoints after the final saved probe.
+   * @param state Client state containing the saved hosts.
+   * @param task Probe queue and candidates deferred until the round completes.
+   */
   void apply_published_host_probe_results(app::ClientState &state, HostProbeTaskState *task) {
     if (task == nullptr) {
       return;
     }
 
-    auto results = ui::drain_host_probe_results(&task->resultQueue);
+    auto [results, roundComplete] = ui::drain_host_probe_results(&task->resultQueue);
     // An address change is only safe after the old endpoint reports its status.
     const auto firstCandidate = std::stable_partition(results.begin(), results.end(), [](const ui::HostProbeResult &result) {
       return result.discoveredName.empty();
     });
     task->discoveryResults.insert(task->discoveryResults.end(), std::make_move_iterator(firstCandidate), std::make_move_iterator(results.end()));
     results.erase(firstCandidate, results.end());
-    if (ui::host_probe_result_round_complete(task->resultQueue)) {
+    if (roundComplete) {
       results.insert(results.end(), std::make_move_iterator(task->discoveryResults.begin()), std::make_move_iterator(task->discoveryResults.end()));
       task->discoveryResults.clear();
     }

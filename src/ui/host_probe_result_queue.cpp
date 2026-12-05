@@ -53,15 +53,16 @@ namespace ui {
     }
   }
 
-  std::vector<HostProbeResult> drain_host_probe_results(HostProbeResultQueue *queue) {
+  HostProbeResultBatch drain_host_probe_results(HostProbeResultQueue *queue) {
     if (queue == nullptr) {
       return {};
     }
 
     const std::scoped_lock lock(queue->mutex_);
-    std::vector<HostProbeResult> results;
-    results.swap(queue->pendingResults_);
-    return results;
+    HostProbeResultBatch batch;
+    batch.results.swap(queue->pendingResults_);
+    batch.roundComplete = queue->targetCount_ != 0U && queue->publishedCount_ >= queue->targetCount_;
+    return batch;
   }
 
   bool host_probe_result_round_complete(const HostProbeResultQueue &queue) {

@@ -1276,16 +1276,18 @@ namespace {
    * @param state Mutable client state.
    * @param address Target PC address.
    * @param port Target PC port.
+   * @param allowOffline Allow an explicit retry when an old certificate caused an offline probe.
    * @return True when the pairing page opened.
    */
-  bool enter_pair_host_screen(app::ClientState &state, const std::string &address, uint16_t port) {
-    if (const app::HostRecord *host = find_loaded_host_by_endpoint(state, address, port); host != nullptr && host->reachability == app::HostReachability::offline) {
+  bool enter_pair_host_screen(app::ClientState &state, const std::string &address, uint16_t port, bool allowOffline = false) {
+    const app::HostRecord *host = find_loaded_host_by_endpoint(state, address, port);
+    if (!allowOffline && host != nullptr && host->reachability == app::HostReachability::offline) {
       state.shell.statusMessage = "Host is offline. Bring it online before pairing.";
       app::show_notification(state, app::NotificationKind::error, "PC is offline", "Turn on the PC and make sure Sunshine is running before pairing.");
       return false;
     }
 
-    if (const app::HostRecord *host = find_loaded_host_by_endpoint(state, address, port); host != nullptr) {
+    if (host != nullptr) {
       copy_host_to_active_host(state, *host);
     }
 
@@ -1408,9 +1410,10 @@ namespace {
    * @param state Client state to transition.
    * @param host Host selected for the pairing flow.
    * @param update Update structure that receives the pairing request details.
+   * @param allowOffline Allow an explicit retry for a host marked offline.
    */
-  void request_host_pairing(app::ClientState &state, const app::HostRecord &host, app::AppUpdate *update) {
-    if (!enter_pair_host_screen(state, host.address, app::effective_host_port(host.port))) {
+  void request_host_pairing(app::ClientState &state, const app::HostRecord &host, app::AppUpdate *update, bool allowOffline = false) {
+    if (!enter_pair_host_screen(state, host.address, app::effective_host_port(host.port), allowOffline)) {
       return;
     }
 
@@ -1596,7 +1599,7 @@ namespace {
         return true;
       case 4:
         close_modal_and_mark_closed(state, update);
-        request_host_pairing(state, *host, update);
+        request_host_pairing(state, *host, update, true);
         return true;
       default:
         return true;

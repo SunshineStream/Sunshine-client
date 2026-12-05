@@ -188,6 +188,26 @@ namespace {
     EXPECT_TRUE(app::host_matches_endpoint(host, host.address, 0));
   }
 
+  /** @brief Insert an unsaved paired host and replace its legacy record with the complete identity. */
+  TEST(HostRecordsTest, UpdatesSavedHostsWithTheCompletePairingIdentity) {
+    app::HostRecord host {"Office", "192.0.2.10", app::DEFAULT_HOST_PORT, app::PairingState::paired};
+    host.identity = {"office-instance", std::string(64, 'a'), "2001:db8::10"};
+    std::vector<app::HostRecord> records;
+    app::update_saved_host(records, host);
+    ASSERT_EQ(records.size(), 1U);
+    EXPECT_EQ(records.front().identity.certificateFingerprint, host.identity.certificateFingerprint);
+
+    records.front().port = 0;
+    records.front().identity = {};
+    app::update_saved_host(records, host);
+    const auto reloaded = app::parse_host_records(app::serialize_host_records(records));
+    ASSERT_TRUE(reloaded.errors.empty());
+    ASSERT_EQ(reloaded.records.size(), 1U);
+    EXPECT_EQ(reloaded.records.front().identity.certificateFingerprint, host.identity.certificateFingerprint);
+    EXPECT_EQ(reloaded.records.front().identity.uuid, host.identity.uuid);
+    EXPECT_EQ(reloaded.records.front().identity.alternateAddress, host.identity.alternateAddress);
+  }
+
   /** @brief Preserve a paired host, its scoped endpoint and its verified alternate across reloads. */
   TEST(HostRecordsTest, RoundTripsPinnedDualStackHost) {
     app::HostRecord host {"Office", app::normalize_host_address("[FE80:0:0:0::2%7]"), 37989, app::PairingState::paired};

@@ -184,6 +184,13 @@ namespace app {
   bool host_matches_endpoint(const HostRecord &host, std::string_view normalizedAddress, uint16_t port);
 
   /**
+   * @brief Save a complete host record at its address and HTTP port, replacing an existing match.
+   * @param records Saved host list to update.
+   * @param host Record from the active host screen, including its current pairing identity.
+   */
+  void update_saved_host(std::vector<HostRecord> &records, const HostRecord &host);
+
+  /**
    * @brief Validate a host record before saving or serializing it.
    *
    * @param record Host record to validate.

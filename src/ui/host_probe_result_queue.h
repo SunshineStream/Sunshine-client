@@ -28,6 +28,12 @@ namespace ui {
     std::string previousAddress;  ///< Failed primary address when a verified alternate responded.
   };
 
+  /** @brief Published probe results and the completion state captured in the same snapshot. */
+  struct HostProbeResultBatch {
+    std::vector<HostProbeResult> results;  ///< Results published since the previous drain.
+    bool roundComplete = false;  ///< True when no more results are expected after this batch.
+  };
+
   /**
    * @brief Thread-safe queue used to publish per-host probe results back to the shell loop.
    */
@@ -43,7 +49,7 @@ namespace ui {
     friend void begin_host_probe_result_round(HostProbeResultQueue *queue, std::size_t targetCount);
     friend void publish_host_probe_result(HostProbeResultQueue *queue, HostProbeResult result);
     friend void skip_host_probe_result_target(HostProbeResultQueue *queue);
-    friend std::vector<HostProbeResult> drain_host_probe_results(HostProbeResultQueue *queue);
+    friend HostProbeResultBatch drain_host_probe_results(HostProbeResultQueue *queue);
     friend bool host_probe_result_round_complete(const HostProbeResultQueue &queue);
 
     mutable std::mutex mutex_;  ///< Guards the current round counters and pending result queue.
@@ -86,12 +92,12 @@ namespace ui {
   void skip_host_probe_result_target(HostProbeResultQueue *queue);
 
   /**
-   * @brief Drain every probe result currently waiting in the queue.
+   * @brief Drain pending results and capture completion while holding the same queue lock.
    *
    * @param queue Queue whose pending results should be removed.
-   * @return Completed probe results published since the previous drain.
+   * @return Results and a completion flag that includes all publications in that snapshot.
    */
-  std::vector<HostProbeResult> drain_host_probe_results(HostProbeResultQueue *queue);
+  HostProbeResultBatch drain_host_probe_results(HostProbeResultQueue *queue);
 
   /**
    * @brief Return whether the active probe round has published every expected result.

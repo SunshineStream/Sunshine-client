@@ -562,6 +562,47 @@ namespace {
     EXPECT_EQ(state.shell.statusMessage, "Host is offline. Bring it online before pairing.");
   }
 
+  /** @brief Retry an offline pinned host and replace its saved identity after successful PIN pairing. */
+  TEST(ClientStateTest, PairAgainReplacesAnOfflineHostsSavedCertificate) {
+    app::HostRecord host {"CLion", "192.0.2.10", 37989, app::PairingState::paired, app::HostReachability::offline};
+    host.identity = {"previous-instance", std::string(64, 'a'), "2001:db8::10"};
+    app::HostRecord sibling {"Archer", host.address, 0, app::PairingState::paired, app::HostReachability::online};
+    sibling.identity.certificateFingerprint = std::string(64, 'b');
+    auto saved = app::parse_host_records(app::serialize_host_records({host, sibling}));
+    ASSERT_TRUE(saved.errors.empty());
+
+    auto state = app::create_initial_state();
+    app::replace_hosts(state, saved.records);
+    state.hosts.front().reachability = app::HostReachability::offline;
+    app::handle_command(state, input::UiCommand::move_down);
+    app::handle_command(state, input::UiCommand::open_context_menu);
+    ASSERT_EQ(state.modal.id, app::ModalId::host_actions);
+    app::handle_command(state, input::UiCommand::move_up);
+    const auto update = app::handle_command(state, input::UiCommand::activate);
+
+    ASSERT_TRUE(update.requests.pairingRequested);
+    EXPECT_EQ(update.requests.pairingAddress, host.address);
+    EXPECT_EQ(update.requests.pairingPort, host.port);
+    EXPECT_TRUE(app::is_valid_pairing_pin(update.requests.pairingPin));
+    EXPECT_EQ(state.shell.activeScreen, app::ScreenId::pair_host);
+    EXPECT_FALSE(state.hosts.loaded);
+    ASSERT_TRUE(state.hosts.activeLoaded);
+
+    const std::string replacementFingerprint(64, 'c');
+    ASSERT_TRUE(app::apply_pairing_result(state, host.address, host.port, true, "Paired successfully", replacementFingerprint));
+    EXPECT_EQ(state.shell.activeScreen, app::ScreenId::hosts);
+    ASSERT_FALSE(state.hosts.loaded);
+    ASSERT_TRUE(state.hosts.activeLoaded);
+    app::update_saved_host(saved.records, state.hosts.active);
+    const auto reloaded = app::parse_host_records(app::serialize_host_records(saved.records));
+    ASSERT_TRUE(reloaded.errors.empty());
+    ASSERT_EQ(reloaded.records.size(), 2U);
+    EXPECT_EQ(reloaded.records[0].identity.certificateFingerprint, replacementFingerprint);
+    EXPECT_TRUE(reloaded.records[0].identity.uuid.empty());
+    EXPECT_TRUE(reloaded.records[0].identity.alternateAddress.empty());
+    EXPECT_EQ(reloaded.records[1].identity.certificateFingerprint, sibling.identity.certificateFingerprint);
+  }
+
   TEST(ClientStateTest, BackingOutOfThePairingScreenRequestsPairingCancellation) {
     app::ClientState state = app::create_initial_state();
     app::replace_hosts(state, {

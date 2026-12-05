@@ -404,6 +404,17 @@ namespace app {
     return host.address == normalizedAddress && effective_host_port(host.port) == effective_host_port(port);
   }
 
+  void update_saved_host(std::vector<HostRecord> &records, const HostRecord &host) {
+    const auto existing = std::find_if(records.begin(), records.end(), [&host](const HostRecord &record) {
+      return host_matches_endpoint(record, host.address, host.port);
+    });
+    if (existing != records.end()) {
+      *existing = host;
+    } else {
+      records.push_back(host);
+    }
+  }
+
   bool validate_host_record(const HostRecord &record, std::string *errorMessage) {
     if (record.displayName.empty()) {
       return append_error(errorMessage, "Host display name cannot be empty");
