@@ -1957,7 +1957,7 @@ namespace {
    * @param samePort Whether the verified and saved endpoints use the same port.
    * @return True if persisted endpoint data changed.
    */
-  bool update_verified_host_address(app::HostRecord &host, const std::string &address, uint16_t port, bool samePort) {
+  bool update_verified_host_address(app::HostRecord &host, std::string_view address, uint16_t port, bool samePort) {
     const bool dualStack = samePort && (host.address.find(':') != std::string::npos) != (address.find(':') != std::string::npos);
     if (host.reachability == app::HostReachability::offline) {
       if (dualStack) {

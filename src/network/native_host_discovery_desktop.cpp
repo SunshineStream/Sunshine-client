@@ -16,6 +16,7 @@
   #include <map>
   #include <set>
   #include <string_view>
+  #include <tuple>
 
 // lib includes
   #include <mdns.h>
@@ -153,36 +154,26 @@ namespace {
     }
   }
 
-  /**
-   * @brief Adapt the C mDNS callback to the C++ record collector.
-   * @param from Datagram sender.
-   * @param fromLength Size of the sender address.
-   * @param section DNS message section.
-   * @param type DNS record type.
-   * @param recordClass DNS record class and cache flags.
-   * @param ttl Remaining record lifetime.
-   * @param data DNS datagram.
-   * @param size Datagram size in bytes.
-   * @param nameOffset Offset of the record name.
-   * @param recordOffset Offset of the record data.
-   * @param recordLength Length of the record data.
-   * @param context Records for the receiving interface.
-   * @return Zero to continue processing the response.
-   */
-  extern "C" int collect_record(int, const sockaddr *from, std::size_t fromLength, mdns_entry_type_t section, uint16_t, uint16_t type, uint16_t recordClass, uint32_t ttl, const void *data, std::size_t size, std::size_t nameOffset, std::size_t, std::size_t recordOffset, std::size_t recordLength, void *context) {
+  /** @brief Adapt the library's record callback without redeclaring its parameter types. */
+  constexpr mdns_record_callback_fn collect_record = [](auto... arguments) {
+    const auto [socket, from, fromLength, section, queryId, type, recordClass, ttl, data, size, nameOffset, nameLength, recordOffset, recordLength, context] = std::tuple {arguments...};
+    std::ignore = socket;
+    std::ignore = queryId;
+    std::ignore = nameLength;
     const auto *packet = static_cast<const std::byte *>(data);
     if (source_port(from, fromLength) != htons(MDNS_PORT) || section == MDNS_ENTRYTYPE_AUTHORITY || (recordClass & ~MDNS_CACHE_FLUSH) != MDNS_CLASS_IN || ttl == 0 || size < 12 || (packet[2] & std::byte {0x80}) == std::byte {}) {
       return 0;
     }
 
     std::array<char, DNS_NAME_CAPACITY> nameBuffer {};
-    const mdns_string_t owner = mdns_string_extract(data, size, &nameOffset, nameBuffer.data(), nameBuffer.size());
+    auto ownerOffset = nameOffset;
+    const mdns_string_t owner = mdns_string_extract(data, size, &ownerOffset, nameBuffer.data(), nameBuffer.size());
     if (owner.length != 0) {
       auto &records = *static_cast<DiscoveryRecords *>(context);
       remember_record(records, type, {owner.str, owner.length}, {packet, size, recordOffset, recordLength});
     }
     return 0;
-  }
+  };
 
   /** @brief Addresses and scope available on a multicast-capable adapter. */
   struct DiscoveryInterface {
