@@ -780,43 +780,96 @@ namespace {
     std::string errorMessage;
 
     EXPECT_FALSE(network::query_server_info("not-an-ip-address", 47989, nullptr, &serverInfo, &errorMessage));
-    EXPECT_NE(errorMessage.find("Pairing currently requires a dotted IPv4 host address"), std::string::npos) << errorMessage;
+    EXPECT_NE(errorMessage.find("Pairing requires a numeric IPv4 or IPv6 host address"), std::string::npos) << errorMessage;
   }
 #endif
 
-  TEST(HostPairingTest, QueriesServerInfoAcrossFallbackPortsWhenTheDefaultPortFails) {
+  /**
+   * @brief Default and custom HTTP ports remain independent when a connection fails.
+   */
+  TEST(HostPairingTest, DoesNotProbeAnotherInstanceWhenTheSavedPortFails) {
     ScriptedHostPairingHttpHandler handler({
       {
         [](const HostPairingHttpTestRequest &request) {
-          EXPECT_EQ(request.port, 47989U);
+          EXPECT_EQ(request.port, 37989U);
           EXPECT_FALSE(request.useTls);
           EXPECT_EQ(request.pathAndQuery, "/serverinfo?uniqueid=0123456789ABCDEF&uuid=11111111-2222-3333-4444-555555555555");
         },
         false,
         0,
         {},
-        "default port failed",
+        "custom instance offline",
       },
       {
         [](const HostPairingHttpTestRequest &request) {
-          EXPECT_EQ(request.port, 47984U);
+          EXPECT_EQ(request.port, 47989U);
           EXPECT_FALSE(request.useTls);
         },
         true,
         200,
-        make_server_info_xml(false, 47984U, 47990U, "Fallback Host", "fallback-host"),
+        make_server_info_xml(false, 47989U, 47984U, "Archer", "same-host"),
+      },
+      {
+        [](const HostPairingHttpTestRequest &request) {
+          EXPECT_EQ(request.port, 37989U);
+          EXPECT_FALSE(request.useTls);
+        },
+        true,
+        200,
+        make_server_info_xml(false, 47989U, 37984U, "CLion", "same-host"),
       },
     });
     ScopedHostPairingHttpTestHandler guard(make_host_pairing_http_test_handler(&handler));
 
+    const std::string address = test_support::kTestIpv4Addresses[test_support::kIpLivingRoom];
     network::HostPairingServerInfo serverInfo {};
     std::string errorMessage;
 
-    ASSERT_TRUE(network::query_server_info(test_support::kTestIpv4Addresses[test_support::kIpLivingRoom], 0, nullptr, &serverInfo, &errorMessage)) << errorMessage;
+    EXPECT_FALSE(network::query_server_info(address, 37989, nullptr, &serverInfo, &errorMessage));
+    EXPECT_NE(errorMessage.find("custom instance offline"), std::string::npos);
+    EXPECT_TRUE(serverInfo.hostName.empty());
+    ASSERT_TRUE(network::query_server_info(address, 0, nullptr, &serverInfo, &errorMessage)) << errorMessage;
+    EXPECT_EQ(serverInfo.hostName, "Archer");
+    EXPECT_EQ(serverInfo.httpPort, 47989U);
+    ASSERT_TRUE(network::query_server_info(address, 37989, nullptr, &serverInfo, &errorMessage)) << errorMessage;
+    EXPECT_EQ(serverInfo.hostName, "CLion");
+    EXPECT_EQ(serverInfo.httpPort, 37989U);
+    EXPECT_EQ(serverInfo.httpsPort, 37984U);
     EXPECT_TRUE(handler.all_consumed());
-    EXPECT_EQ(serverInfo.httpPort, 47984U);
-    EXPECT_EQ(serverInfo.httpsPort, 47990U);
-    EXPECT_EQ(serverInfo.hostName, "Fallback Host");
+  }
+
+  /** @brief Reject a failed pin check even when an IPv6 endpoint returns valid-looking HTTP metadata. */
+  TEST(HostPairingTest, PinnedServerInfoRequiresVerifiedHttps) {
+    const auto identity = network::create_pairing_identity();
+    ASSERT_TRUE(network::is_valid_pairing_identity(identity));
+    const std::string pin(64, 'a');
+    const std::string address = "fe80::20%4";
+    bool acceptPin = false;
+    ScopedHostPairingHttpTestHandler guard([&](const HostPairingHttpTestRequest &request, HostPairingHttpTestResponse *response, std::string *error, const std::atomic<bool> *) {
+      EXPECT_EQ(request.address, address);
+      if (!request.useTls) {
+        EXPECT_EQ(request.port, 37989U);
+        *response = {200, make_server_info_xml(true, 37989U, 37984U, "Untrusted name", "untrusted")};
+        return true;
+      }
+      EXPECT_EQ(request.port, 37984U);
+      EXPECT_EQ(request.expectedTlsCertificatePem, pin);
+      if (!acceptPin) {
+        *error = "The host presented an unexpected TLS certificate";
+        return false;
+      }
+      *response = {200, make_server_info_xml(true, 37989U, 37984U, "CLion", "known-instance"), pin};
+      return true;
+    });
+    network::HostPairingServerInfo info {};
+    std::string error;
+    EXPECT_FALSE(network::query_server_info(address, 37989, &identity, &info, &error, pin));
+    EXPECT_NE(error.find("unexpected TLS certificate"), std::string::npos);
+    acceptPin = true;
+    ASSERT_TRUE(network::query_server_info(address, 37989, &identity, &info, &error, pin));
+    EXPECT_EQ(info.hostName, "CLion");
+    EXPECT_EQ(info.serverCertificateFingerprint, pin);
+    EXPECT_TRUE(info.pairingStatusCurrentClient);
   }
 
   TEST(HostPairingTest, QueriesAuthorizedServerInfoForTheCurrentClientWhenIdentityIsAvailable) {
@@ -1460,6 +1513,7 @@ namespace {
 
     EXPECT_EQ(callCount, 6U);
     EXPECT_TRUE(result.success);
+    EXPECT_EQ(result.serverCertificateFingerprint.size(), 64U);
     EXPECT_FALSE(result.alreadyPaired);
     EXPECT_EQ(result.message, "Paired successfully with " + std::string(test_support::kTestIpv4Addresses[test_support::kIpLivingRoom]));
   }

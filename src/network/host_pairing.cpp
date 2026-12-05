@@ -34,6 +34,7 @@
 #include <openssl/x509.h>
 
 // local includes
+#include "src/network/host_address.h"
 #include "src/network/runtime_network.h"
 #include "src/network/socket_bio.h"
 #include "src/platform/error_utils.h"
@@ -96,7 +97,6 @@ namespace {
   constexpr int SOCKET_TIMEOUT_MILLISECONDS = 5000;
   constexpr int PIN_ENTRY_SOCKET_TIMEOUT_MILLISECONDS = 90000;
   constexpr uint16_t DEFAULT_SERVERINFO_HTTP_PORT = 47989;
-  constexpr uint16_t FALLBACK_SERVERINFO_HTTP_PORT = 47984;
   constexpr uint16_t DEFAULT_SERVERINFO_HTTPS_PORT = 47990;
   constexpr std::string_view DEFAULT_SERVERINFO_UNIQUE_ID = "0123456789ABCDEF";
   constexpr std::string_view DEFAULT_SERVERINFO_UUID = "11111111-2222-3333-4444-555555555555";
@@ -155,10 +155,11 @@ namespace {
 
     /**
      * @brief Open and take ownership of the TCP socket for this request.
+     * @param family IPv4 or IPv6 socket family.
      * @return The socket handle, or INVALID_SOCKET on failure.
      */
-    SOCKET open_tcp_socket() {
-      handle_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SOCKET open_tcp_socket(int family) {
+      handle_ = socket(family, SOCK_STREAM, IPPROTO_TCP);
       return handle_;
     }
 
@@ -328,9 +329,11 @@ namespace {
     }
   };
 
+  /** @brief Parsed response with the certificate presented by the TLS peer. */
   struct HttpResponse {
-    int statusCode;
-    std::string body;
+    int statusCode;  ///< HTTP status.
+    std::string body;  ///< HTTP payload.
+    std::string serverCertificateFingerprint;  ///< SHA-256 of the certificate presented during TLS.
   };
 
   bool hex_value(char character, unsigned char *value);
@@ -378,24 +381,6 @@ namespace {
     }
 
     return preview;
-  }
-
-  void append_unique_port(std::vector<uint16_t> *ports, uint16_t port) {
-    if (ports == nullptr || port == 0) {
-      return;
-    }
-
-    if (std::find(ports->begin(), ports->end(), port) == ports->end()) {
-      ports->push_back(port);
-    }
-  }
-
-  std::vector<uint16_t> build_serverinfo_port_candidates(uint16_t preferredHttpPort) {
-    std::vector<uint16_t> ports;
-    append_unique_port(&ports, preferredHttpPort == 0 ? DEFAULT_SERVERINFO_HTTP_PORT : preferredHttpPort);
-    append_unique_port(&ports, DEFAULT_SERVERINFO_HTTP_PORT);
-    append_unique_port(&ports, FALLBACK_SERVERINFO_HTTP_PORT);
-    return ports;
   }
 
   std::string build_serverinfo_path(std::string_view uniqueId) {
@@ -932,19 +917,44 @@ namespace {
    * @param errorMessage Optional destination for a certificate verification failure.
    * @return True if the peer matches the expected certificate or no pin was supplied.
    */
+  /**
+   * @brief Compute a SHA-256 pin from a server certificate.
+   * @param certificate Parsed certificate.
+   * @return Fingerprint in hexadecimal, or an empty string on failure.
+   */
+  std::string certificate_fingerprint(X509 *certificate) {
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest {};
+    unsigned int length = 0;
+    if (certificate == nullptr || X509_digest(certificate, EVP_sha256(), digest.data(), &length) != 1) {
+      return {};
+    }
+    return hex_encode(digest.data(), length);
+  }
+
+  /**
+   * @brief Verify a TLS peer against the pinned certificate from pairing.
+   * @param ssl Connected TLS session.
+   * @param expectedCertificatePem Expected PEM certificate or SHA-256 pin.
+   * @param errorMessage Receives failure details.
+   * @return True when the peer satisfies the supplied pin.
+   */
   bool verify_tls_peer_certificate(const SSL *ssl, std::string_view expectedCertificatePem, std::string *errorMessage) {
     if (ssl == nullptr || expectedCertificatePem.empty()) {
       return true;
     }
 
-    std::unique_ptr<X509, X509Deleter> expectedCertificate = load_certificate(expectedCertificatePem);
-    if (expectedCertificate == nullptr) {
-      return append_error(errorMessage, "The saved host pairing certificate was invalid before the TLS verification step");
-    }
-
     std::unique_ptr<X509, X509Deleter> peerCertificate(SSL_get1_peer_certificate(ssl));
     if (peerCertificate == nullptr) {
-      return append_error(errorMessage, "The host did not present a TLS certificate during pairing");
+      return append_error(errorMessage, "The host did not present a TLS certificate");
+    }
+    if (expectedCertificatePem.size() == 64) {
+      return certificate_fingerprint(peerCertificate.get()) == expectedCertificatePem ||
+             append_error(errorMessage, "The host presented an unexpected TLS certificate");
+    }
+
+    std::unique_ptr<X509, X509Deleter> expectedCertificate = load_certificate(expectedCertificatePem);
+    if (expectedCertificate == nullptr) {
+      return append_error(errorMessage, "The expected host pairing certificate was invalid");
     }
 
     if (X509_cmp(peerCertificate.get(), expectedCertificate.get()) != 0) {
@@ -1347,21 +1357,41 @@ namespace {
     return static_cast<int>(majorVersion);
   }
 
-  bool prepare_pairing_socket_address(const std::string &address, uint16_t port, sockaddr_in *socketAddress, std::string *errorMessage) {
-    if (socketAddress == nullptr) {
-      return append_error(errorMessage, "Internal pairing error while preparing the host connection");
+  /**
+   * @brief Prepare a numeric host address, restricting original Xbox connections to IPv4.
+   * @param address Configured host address.
+   * @param port TCP port.
+   * @param storage Receives the address bytes for connect().
+   * @param errorMessage Receives an error for invalid or unsupported addresses.
+   * @return Size of the socket address, or zero on failure.
+   */
+  std::size_t prepare_pairing_socket_address(const std::string &address, uint16_t port, sockaddr_storage &storage, std::string *errorMessage) {
+    if (address.find(':') != std::string::npos) {
+#ifdef NXDK
+      append_error(errorMessage, "The original Xbox client requires an IPv4 host address");
+      return 0;
+#else
+      sockaddr_in6 ipv6 {};
+      if (network::parse_ipv6_address(address, ipv6)) {
+        ipv6.sin6_port = htons(port);
+        std::memcpy(&storage, &ipv6, sizeof(ipv6));
+        return sizeof(ipv6);
+      }
+#endif
+    } else {
+      sockaddr_in ipv4 {};
+      ipv4.sin_family = AF_INET;
+      ipv4.sin_port = htons(port);
+#if defined(__APPLE__) || defined(NXDK)
+      ipv4.sin_len = sizeof(ipv4);
+#endif
+      if (inet_pton(AF_INET, address.c_str(), &ipv4.sin_addr) == 1) {
+        std::memcpy(&storage, &ipv4, sizeof(ipv4));
+        return sizeof(ipv4);
+      }
     }
-
-    trace_pairing_phase("preparing IPv4 socket address");
-    *socketAddress = {};
-    socketAddress->sin_family = AF_INET;
-    socketAddress->sin_port = htons(port);
-    socketAddress->sin_addr.s_addr = inet_addr(address.c_str());
-    if (socketAddress->sin_addr.s_addr == INADDR_NONE && address != "255.255.255.255") {
-      return append_error(errorMessage, "Pairing currently requires a dotted IPv4 host address");
-    }
-    trace_pairing_phase("IPv4 socket address ready");
-    return true;
+    append_error(errorMessage, "Pairing requires a numeric IPv4 or IPv6 host address");
+    return 0;
   }
 
   bool wait_for_socket_connect_completion(
@@ -1453,17 +1483,18 @@ namespace {
       return append_error(errorMessage, network::runtime_network_status().summary);
     }
 
+    sockaddr_storage socketAddress {};
+    const auto addressSize = prepare_pairing_socket_address(address, port, socketAddress, errorMessage);
+    if (addressSize == 0) {
+      return false;
+    }
+
     trace_pairing_phase("creating socket");
-    const SOCKET socketHandle = socketGuard->open_tcp_socket();
+    const SOCKET socketHandle = socketGuard->open_tcp_socket(socketAddress.ss_family);
     if (socketHandle == INVALID_SOCKET) {
       return append_error(errorMessage, "Failed to create the host pairing socket");
     }
     trace_pairing_phase("socket created");
-
-    sockaddr_in socketAddress {};
-    if (!prepare_pairing_socket_address(address, port, &socketAddress, errorMessage)) {
-      return false;
-    }
 
     trace_pairing_phase("setting non-blocking connect mode");
     if (!set_socket_non_blocking(socketHandle, true, errorMessage)) {
@@ -1471,11 +1502,7 @@ namespace {
     }
 
     trace_pairing_detail("connecting to " + address + ":" + std::to_string(port));
-    alignas(sockaddr_in) sockaddr connectAddress {};
-    static_assert(sizeof(connectAddress) == sizeof(socketAddress), "The socket API address must hold the full IPv4 address");
-    // Preserve the complete IPv4 socket address in the type accepted by connect().
-    std::memcpy(&connectAddress, &socketAddress, sizeof(connectAddress));
-    if (const int connectResult = connect(socketHandle, &connectAddress, sizeof(connectAddress)); connectResult == SOCKET_ERROR) {
+    if (const int connectResult = connect(socketHandle, reinterpret_cast<const sockaddr *>(&socketAddress), static_cast<int>(addressSize)); connectResult == SOCKET_ERROR) {
       if (const int connectError = last_socket_error(); !is_connect_in_progress_error(connectError)) {
         return append_error(errorMessage, "Failed to connect to the host pairing endpoint at " + address + ":" + std::to_string(port) + " (socket error " + std::to_string(connectError) + ")");
       }
@@ -1628,6 +1655,17 @@ namespace {
     return true;
   }
 
+  /**
+   * @brief Query the selected HTTP endpoint without crossing into another Sunshine instance.
+   * @param address Host address.
+   * @param preferredHttpPort Configured HTTP port, or zero for the default.
+   * @param uniqueId Client identifier.
+   * @param response Optional raw server response.
+   * @param serverInfo Optional parsed server metadata.
+   * @param errorMessage Optional failure details.
+   * @param cancelRequested Optional cancellation flag.
+   * @return True when the selected endpoint returned valid server info.
+   */
   bool query_server_info_internal(
     const std::string &address,
     uint16_t preferredHttpPort,
@@ -1644,54 +1682,30 @@ namespace {
       return append_cancelled_pairing_error(errorMessage);
     }
 
-    const std::vector<uint16_t> candidatePorts = build_serverinfo_port_candidates(preferredHttpPort);
-    const std::string serverInfoPath = build_serverinfo_path(uniqueId);
-    std::vector<std::string> attemptFailures;
-
-    for (uint16_t candidatePort : candidatePorts) {
-      trace_pairing_detail("query_server_info: trying port " + std::to_string(candidatePort));
-
-      HttpResponse candidateResponse {};
-      std::string attemptError;
-      if (!http_get(address, candidatePort, serverInfoPath, false, nullptr, {}, &candidateResponse, &attemptError, cancelRequested)) {
-        attemptFailures.push_back(std::to_string(candidatePort) + ": " + attemptError);
-        continue;
-      }
-
-      network::HostPairingServerInfo candidateServerInfo {};
-      if (!network::parse_server_info_response(candidateResponse.body, candidatePort, &candidateServerInfo, &attemptError)) {
-        attemptFailures.push_back(std::to_string(candidatePort) + ": " + attemptError);
-        continue;
-      }
-
-      if (response != nullptr) {
-        *response = std::move(candidateResponse);
-      }
-      if (serverInfo != nullptr) {
-        *serverInfo = candidateServerInfo;
-      }
-      return true;
+    const uint16_t port = preferredHttpPort == 0 ? DEFAULT_SERVERINFO_HTTP_PORT : preferredHttpPort;
+    HttpResponse httpResponse {};
+    network::HostPairingServerInfo parsedInfo {};
+    std::string queryError;
+    if (!http_get(address, port, build_serverinfo_path(uniqueId), false, nullptr, {}, &httpResponse, &queryError, cancelRequested) || !network::parse_server_info_response(httpResponse.body, port, &parsedInfo, &queryError)) {
+      return append_error(errorMessage, "Failed to query /serverinfo from " + address + ":" + std::to_string(port) + " (" + queryError + ")");
     }
 
-    std::string combinedMessage = "Failed to query /serverinfo from " + address;
-    if (!attemptFailures.empty()) {
-      combinedMessage += " (";
-      for (std::size_t index = 0; index < attemptFailures.size(); ++index) {
-        if (index > 0) {
-          combinedMessage += "; ";
-        }
-        combinedMessage += attemptFailures[index];
-      }
-      combinedMessage += ")";
+    if (response != nullptr) {
+      *response = std::move(httpResponse);
     }
-    return append_error(errorMessage, std::move(combinedMessage));
+    if (serverInfo != nullptr) {
+      // ExternalPort is advertised metadata and can differ from the port reached via NAT.
+      parsedInfo.httpPort = port;
+      *serverInfo = std::move(parsedInfo);
+    }
+    return true;
   }
 
   std::string build_http_get_request(const std::string &address, uint16_t port, std::string_view pathAndQuery) {
     return "GET " + std::string(pathAndQuery) +
            " HTTP/1.1\r\n"
            "Host: " +
-           address + ":" + std::to_string(port) +
+           network::format_host_endpoint(std::string_view(address).substr(0, address.find('%')), port) +
            "\r\n"
            "User-Agent: Sunshine-client\r\n"
            "Connection: close\r\n\r\n";
@@ -1716,6 +1730,7 @@ namespace {
     std::string_view request,
     const network::PairingIdentity *tlsClientIdentity,
     std::string_view expectedTlsCertificatePem,
+    std::string *peerFingerprint,
     std::string *rawResponse,
     std::string *errorMessage,
     const std::atomic<bool> *cancelRequested
@@ -1810,6 +1825,11 @@ namespace {
       return false;
     }
 
+    if (peerFingerprint != nullptr) {
+      std::unique_ptr<X509, X509Deleter> peer(SSL_get1_peer_certificate(ssl.get()));
+      *peerFingerprint = certificate_fingerprint(peer.get());
+    }
+
     trace_pairing_phase("http_get: sending TLS request");
     if (!send_all_ssl(ssl.get(), request, errorMessage, cancelRequested)) {
       return false;
@@ -1863,7 +1883,7 @@ namespace {
       }
 
       if (response != nullptr) {
-        *response = {testResponse.statusCode, testResponse.body};
+        *response = {testResponse.statusCode, testResponse.body, testResponse.serverCertificateFingerprint};
       }
       if (errorMessage != nullptr) {
         errorMessage->clear();
@@ -1890,7 +1910,7 @@ namespace {
         return false;
       }
     } else {
-      if (!execute_tls_http_get(socketGuard.handle(), request, tlsClientIdentity, expectedTlsCertificatePem, &rawResponse, errorMessage, cancelRequested)) {
+      if (!execute_tls_http_get(socketGuard.handle(), request, tlsClientIdentity, expectedTlsCertificatePem, response == nullptr ? nullptr : &response->serverCertificateFingerprint, &rawResponse, errorMessage, cancelRequested)) {
         return false;
       }
     }
@@ -2461,7 +2481,7 @@ namespace network {
     extract_xml_tag_value(xml, "hostname", &hostName) || extract_xml_tag_value(xml, "HostName", &hostName);
 
     std::string uuid;
-    extract_xml_tag_value(xml, "uuid", &uuid) || extract_xml_tag_value(xml, "UniqueId", &uuid);
+    extract_xml_tag_value(xml, "uniqueid", &uuid) || extract_xml_tag_value(xml, "uuid", &uuid) || extract_xml_tag_value(xml, "UniqueId", &uuid);
 
     std::string localAddress;
     extract_xml_tag_value(xml, "LocalIP", &localAddress) || extract_xml_tag_value(xml, "localip", &localAddress);
@@ -2559,43 +2579,55 @@ namespace network {
     uint16_t preferredHttpPort,
     const PairingIdentity *clientIdentity,
     HostPairingServerInfo *serverInfo,
-    std::string *errorMessage
+    std::string *errorMessage,
+    std::string_view serverCertificateFingerprint
   ) {
-    const bool canCheckCurrentClientPairing = clientIdentity != nullptr && is_valid_pairing_identity(*clientIdentity);
-    if (!query_server_info_internal(address, preferredHttpPort, resolve_client_unique_id(clientIdentity), nullptr, serverInfo, errorMessage)) {
+    HostPairingServerInfo httpInfo {};
+    if (!query_server_info_internal(address, preferredHttpPort, resolve_client_unique_id(clientIdentity), nullptr, &httpInfo, errorMessage)) {
       return false;
     }
 
-    if (serverInfo != nullptr) {
-      serverInfo->pairingStatusCurrentClientKnown = false;
-      serverInfo->pairingStatusCurrentClient = false;
-    }
-
-    if (!canCheckCurrentClientPairing || serverInfo == nullptr || serverInfo->httpsPort == 0) {
+    const auto use_legacy_response = [&](std::string error) {
+      if (!serverCertificateFingerprint.empty()) {
+        return append_error(errorMessage, std::move(error));
+      }
+      if (serverInfo != nullptr) {
+        *serverInfo = std::move(httpInfo);
+      }
       return true;
+    };
+    if (clientIdentity == nullptr || !is_valid_pairing_identity(*clientIdentity) || httpInfo.httpsPort == 0) {
+      return use_legacy_response("The pinned host requires HTTPS and paired client credentials");
     }
 
     HttpResponse authorizationResponse {};
-    if (std::string authorizationError; !http_get(address, serverInfo->httpsPort, build_serverinfo_path(resolve_client_unique_id(clientIdentity)), true, clientIdentity, {}, &authorizationResponse, &authorizationError)) {
-      return true;
+    std::string authorizationError;
+    if (!http_get(address, httpInfo.httpsPort, build_serverinfo_path(resolve_client_unique_id(clientIdentity)), true, clientIdentity, serverCertificateFingerprint, &authorizationResponse, &authorizationError)) {
+      return use_legacy_response(std::move(authorizationError));
     }
 
-    serverInfo->pairingStatusCurrentClientKnown = true;
+    HostPairingServerInfo authorizedInfo {};
     if (response_indicates_unpaired_client(authorizationResponse)) {
-      serverInfo->pairingStatusCurrentClient = false;
-      serverInfo->paired = false;
-      return true;
+      // Legacy entries still use HTTP metadata. For pinned entries, an HTTPS
+      // denial updates only authorization and reachability.
+      if (serverCertificateFingerprint.empty()) {
+        authorizedInfo = std::move(httpInfo);
+      } else {
+        authorizedInfo.httpsPort = httpInfo.httpsPort;
+      }
+      authorizedInfo.paired = false;
+    } else {
+      if (!network::parse_server_info_response(authorizationResponse.body, httpInfo.httpPort, &authorizedInfo, nullptr)) {
+        return use_legacy_response("The pinned host returned invalid HTTPS server info");
+      }
+      authorizedInfo.pairingStatusCurrentClient = true;
     }
-
-    HostPairingServerInfo authorizedServerInfo {};
-    if (!network::parse_server_info_response(authorizationResponse.body, serverInfo->httpPort == 0 ? preferredHttpPort : serverInfo->httpPort, &authorizedServerInfo, nullptr)) {
-      serverInfo->pairingStatusCurrentClientKnown = false;
-      return true;
+    authorizedInfo.httpPort = preferredHttpPort == 0 ? DEFAULT_SERVERINFO_HTTP_PORT : preferredHttpPort;
+    authorizedInfo.serverCertificateFingerprint = std::move(authorizationResponse.serverCertificateFingerprint);
+    authorizedInfo.pairingStatusCurrentClientKnown = true;
+    if (serverInfo != nullptr) {
+      *serverInfo = std::move(authorizedInfo);
     }
-
-    authorizedServerInfo.pairingStatusCurrentClientKnown = true;
-    authorizedServerInfo.pairingStatusCurrentClient = true;
-    *serverInfo = std::move(authorizedServerInfo);
     return true;
   }
 
@@ -2645,10 +2677,11 @@ namespace network {
     const PairingIdentity *clientIdentity,
     std::vector<HostAppEntry> *apps,
     HostPairingServerInfo *serverInfo,
-    std::string *errorMessage
+    std::string *errorMessage,
+    std::string_view serverCertificateFingerprint
   ) {
     HostPairingServerInfo resolvedServerInfo {};
-    if (!query_server_info(address, preferredHttpPort, clientIdentity, &resolvedServerInfo, errorMessage)) {
+    if (!query_server_info(address, preferredHttpPort, clientIdentity, &resolvedServerInfo, errorMessage, serverCertificateFingerprint)) {
       return false;
     }
 
@@ -2658,7 +2691,7 @@ namespace network {
 
     HttpResponse response {};
     const uint16_t appListPort = resolvedServerInfo.httpsPort == 0 ? resolvedServerInfo.httpPort : resolvedServerInfo.httpsPort;
-    if (const std::string appListAddress = resolve_reachable_address(address, resolvedServerInfo); !http_get(appListAddress, appListPort, build_applist_path(resolve_client_unique_id(clientIdentity)), true, clientIdentity, {}, &response, errorMessage)) {
+    if (const std::string appListAddress = resolve_reachable_address(address, resolvedServerInfo); !http_get(appListAddress, appListPort, build_applist_path(resolve_client_unique_id(clientIdentity)), true, clientIdentity, serverCertificateFingerprint, &response, errorMessage)) {
       return false;
     }
 
@@ -2682,7 +2715,7 @@ namespace network {
     return true;
   }
 
-  bool quit_host_app(const std::string &address, uint16_t preferredHttpPort, const PairingIdentity &clientIdentity, int expectedAppId, std::string *errorMessage) {
+  bool quit_host_app(const std::string &address, uint16_t preferredHttpPort, const PairingIdentity &clientIdentity, int expectedAppId, std::string *errorMessage, std::string_view serverCertificateFingerprint) {
     if (address.empty() || expectedAppId <= 0) {
       return append_error(errorMessage, "Quitting an app requires a valid host address and app ID");
     }
@@ -2690,7 +2723,7 @@ namespace network {
       return append_error(errorMessage, std::string(UNPAIRED_CLIENT_ERROR_MESSAGE));
     }
     HostPairingServerInfo server {};
-    if (!query_server_info(address, preferredHttpPort, &clientIdentity, &server, errorMessage)) {
+    if (!query_server_info(address, preferredHttpPort, &clientIdentity, &server, errorMessage, serverCertificateFingerprint)) {
       return false;
     }
     if (!server.paired || server.httpsPort == 0) {
@@ -2705,7 +2738,7 @@ namespace network {
     const std::string requestAddress = resolve_reachable_address(address, server);
     const std::string path = "/cancel?uniqueid=" + std::string(resolve_client_unique_id(&clientIdentity)) + "&uuid=" + std::string(DEFAULT_SERVERINFO_UUID);
     HttpResponse response {};
-    if (!http_get(requestAddress, server.httpsPort, path, true, &clientIdentity, {}, &response, errorMessage)) {
+    if (!http_get(requestAddress, server.httpsPort, path, true, &clientIdentity, serverCertificateFingerprint, &response, errorMessage)) {
       return false;
     }
     uint32_t status = 0;
@@ -2714,7 +2747,7 @@ namespace network {
     }
     // Like the other Moonlight clients, verify /serverinfo: some hosts return
     // success from /cancel even when a different client owns the running app.
-    if (!query_server_info(address, preferredHttpPort, &clientIdentity, &server, errorMessage)) {
+    if (!query_server_info(address, preferredHttpPort, &clientIdentity, &server, errorMessage, serverCertificateFingerprint)) {
       return false;
     }
     return server.runningGameId == 0 || append_error(errorMessage, "The app is still running. Only the client that started it may be able to quit it");
@@ -2726,7 +2759,8 @@ namespace network {
     const PairingIdentity &clientIdentity,
     const StreamLaunchConfiguration &configuration,
     StreamLaunchResult *result,
-    std::string *errorMessage
+    std::string *errorMessage,
+    std::string_view serverCertificateFingerprint
   ) {
     if (address.empty()) {
       return append_error(errorMessage, "The stream launch request requires a valid host address");
@@ -2745,7 +2779,7 @@ namespace network {
     }
 
     HostPairingServerInfo serverInfo {};
-    if (!query_server_info(address, preferredHttpPort, &clientIdentity, &serverInfo, errorMessage)) {
+    if (!query_server_info(address, preferredHttpPort, &clientIdentity, &serverInfo, errorMessage, serverCertificateFingerprint)) {
       return false;
     }
     if (!serverInfo.paired) {
@@ -2760,7 +2794,7 @@ namespace network {
     const std::string requestAddress = resolve_reachable_address(address, serverInfo);
     serverInfo.activeAddress = requestAddress;
     HttpResponse response {};
-    if (!http_get(requestAddress, serverInfo.httpsPort, pathAndQuery, true, &clientIdentity, {}, &response, errorMessage)) {
+    if (!http_get(requestAddress, serverInfo.httpsPort, pathAndQuery, true, &clientIdentity, serverCertificateFingerprint, &response, errorMessage)) {
       return false;
     }
 
@@ -2785,7 +2819,8 @@ namespace network {
     int appId,
     std::vector<unsigned char> *assetBytes,
     std::string *errorMessage,
-    const std::atomic<bool> *cancelRequested
+    const std::atomic<bool> *cancelRequested,
+    std::string_view serverCertificateFingerprint
   ) {
     if (address.empty() || httpsPort == 0 || appId <= 0) {
       return append_error(errorMessage, "The app-asset request requires a valid host address, port, and app ID");
@@ -2795,7 +2830,7 @@ namespace network {
     for (const std::string &path : build_app_asset_paths(resolve_client_unique_id(clientIdentity), appId)) {
       HttpResponse response {};
       std::string attemptError;
-      const bool downloaded = http_get(address, httpsPort, path, true, clientIdentity, {}, &response, &attemptError, cancelRequested);
+      const bool downloaded = http_get(address, httpsPort, path, true, clientIdentity, serverCertificateFingerprint, &response, &attemptError, cancelRequested);
       if (pairing_cancel_requested(cancelRequested)) {
         return append_error(errorMessage, "App artwork download cancelled");
       }
@@ -2849,7 +2884,7 @@ namespace network {
     if (pairing_session_cancelled(&session)) {
       return session.result;
     }
-    if (session.serverInfo.paired) {
+    if (session.serverInfo.paired && !request.requireServerPin) {
       session.result.success = true;
       session.result.alreadyPaired = true;
       session.result.message = "The host already reports this client as paired";
@@ -2890,6 +2925,12 @@ namespace network {
     }
 
     session.result.success = true;
+    session.result.serverCertificateFingerprint = certificate_fingerprint(load_certificate(session.plainCertPem).get());
+    if (session.result.serverCertificateFingerprint.empty()) {
+      session.result.success = false;
+      session.result.message = "Could not establish the host certificate pin";
+      return session.result;
+    }
     session.result.message = "Paired successfully with " + request.address;
     trace_pairing_phase("pair_host succeeded");
     return session.result;

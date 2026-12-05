@@ -25,6 +25,7 @@ modules:
       - -DSUNSHINE_TEST_COVERAGE=ON
       - -DCMAKE_BUILD_TYPE=Release
       - -DFFMPEG_PREPARED_BINARIES=/app/ffmpeg
+      - -DFETCHCONTENT_SOURCE_DIR_MDNS=/run/build/sunshine-client/deps/mdns
       - -DFETCHCONTENT_SOURCE_DIR_OPENSSL=/run/build/sunshine-client/deps/openssl
       - -DFETCHCONTENT_SOURCE_DIR_MOONLIGHT-COMMON-C=/run/build/sunshine-client/deps/moonlight-common-c
       - -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS=/run/build/sunshine-client/deps/tomlplusplus
@@ -41,6 +42,7 @@ modules:
         url: "@GITHUB_CLONE_URL@"
         commit: "@GITHUB_COMMIT@"
       - modules/sunshine-client/openssl.json
+      - modules/sunshine-client/mdns.json
       - modules/sunshine-client/moonlight-common-c.json
       - modules/sunshine-client/tomlplusplus.json
       - modules/sunshine-client/lucide.json

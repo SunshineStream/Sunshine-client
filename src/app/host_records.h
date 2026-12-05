@@ -60,7 +60,7 @@ namespace app {
    */
   struct HostRecord {
     std::string displayName;  ///< User-facing host label shown in the shell.
-    std::string address;  ///< Stored primary IPv4 address for the host.
+    std::string address;  ///< Stored primary numeric IP address for the host.
     uint16_t port = 0;  ///< Stored HTTP port override where zero means DEFAULT_HOST_PORT.
     PairingState pairingState = PairingState::not_paired;  ///< Current pairing state for this client.
     HostReachability reachability = HostReachability::unknown;  ///< Most recent reachability probe result.
@@ -79,6 +79,8 @@ namespace app {
     uint16_t resolvedHttpPort = 0;  ///< Effective HTTP port confirmed by the latest status query.
     uint64_t appListContentHash = 0;  ///< Stable hash of the last fetched app list contents.
     uint32_t lastAppListRefreshTick = 0;  ///< Tick count for the most recent app list refresh.
+    std::string serverCertificateFingerprint;  ///< SHA-256 pin established by successful PIN pairing.
+    std::string alternateAddress;  ///< Verified address in the other IP family at the same HTTP port.
   };
 
   /**
@@ -122,6 +124,13 @@ namespace app {
   bool is_valid_ipv4_address(std::string_view address);
 
   /**
+   * @brief Normalize a numeric IPv4 or scoped IPv6 host address.
+   * @param address Address or bracketed IPv6 literal.
+   * @return Canonical address, or an empty string when invalid.
+   */
+  std::string normalize_host_address(std::string_view address);
+
+  /**
    * @brief Build a controller-friendly default display name for a host.
    *
    * @param normalizedAddress Canonical IPv4 address.
@@ -159,14 +168,13 @@ namespace app {
   /**
    * @brief Return whether a host record matches a specific endpoint.
    *
-   * A host matches when the canonical host address equals @p normalizedAddress and
-   * @p port matches any known effective host endpoint (stored HTTP port, resolved
-   * HTTP port, or HTTPS port).
+   * The saved HTTP port distinguishes instances on the same IP address, even
+   * when the instances advertise overlapping ports.
    *
    * @param host Host record to test.
    * @param normalizedAddress Canonical IPv4 address to compare.
    * @param port Endpoint port where zero means DEFAULT_HOST_PORT.
-   * @return true when the host record can be reached by the given endpoint.
+   * @return True when the address and saved HTTP port match.
    */
   bool host_matches_endpoint(const HostRecord &host, std::string_view normalizedAddress, uint16_t port);
 

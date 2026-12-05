@@ -24,6 +24,8 @@ namespace ui {
     uint16_t port = 0;  ///< Effective host port used for the probe.
     bool success = false;  ///< True when the host responded to the probe.
     network::HostPairingServerInfo serverInfo;  ///< Parsed host status returned by the probe when available.
+    std::string discoveredName;  ///< Non-empty for an advertisement awaiting admission.
+    std::string previousAddress;  ///< Failed primary address when a verified alternate responded.
   };
 
   /**

@@ -35,4 +35,9 @@ public final class SunshineActivity extends SDLActivity {
             }
         });
     }
+
+    /** Runs a bounded DNS-SD scan on the native discovery worker. */
+    public String[] discoverSunshineHosts(int timeoutMilliseconds) {
+        return SunshineHostDiscovery.discover(this, timeoutMilliseconds);
+    }
 }

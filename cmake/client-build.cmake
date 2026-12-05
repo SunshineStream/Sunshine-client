@@ -78,13 +78,17 @@ target_include_directories(sunshine_client PRIVATE "${CMAKE_SOURCE_DIR}" "${toml
 target_link_libraries(sunshine_client PRIVATE
         SunshineClient::OpenSSL moonlight-common-c PkgConfig::SUNSHINE_CLIENT_FFMPEG
         SDL3::SDL3 SDL3_ttf::SDL3_ttf-static SDL3_image::SDL3_image-static)
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    CPMGetPackage(mdns)
+    target_include_directories(sunshine_client SYSTEM PRIVATE "${mdns_SOURCE_DIR}")
+endif()
 sunshine_prioritize_bundled_openssl_headers(sunshine_client)
 if(ANDROID)
     # FFmpeg's AArch64 assembly addresses private tables directly. Keep static
     # library symbols local to libmain.so so those references cannot be interposed.
     target_link_options(sunshine_client PRIVATE "LINKER:--exclude-libs,ALL")
 elseif(WIN32)
-    target_link_libraries(sunshine_client PRIVATE ws2_32)
+    target_link_libraries(sunshine_client PRIVATE ws2_32 iphlpapi)
     target_link_options(sunshine_client PRIVATE -static-libgcc -static-libstdc++)
 endif()
 

@@ -37,7 +37,8 @@ namespace network {
     bool pairingStatusCurrentClient = false;  ///< Pairing status reported for this specific client identity.
     int serverCodecModeSupport = 0;  ///< Codec capability mask reported by the host.
     std::string hostName;  ///< User-facing host name reported by the server.
-    std::string uuid;  ///< Stable host UUID.
+    std::string uuid;  ///< Host-reported UUID.
+    std::string serverCertificateFingerprint;  ///< SHA-256 of the peer certificate from HTTPS server info.
     std::string activeAddress;  ///< Best currently reachable address chosen for live requests.
     std::string localAddress;  ///< Host-reported LAN address.
     std::string remoteAddress;  ///< Host-reported WAN address.
@@ -65,6 +66,7 @@ namespace network {
     std::string pin;  ///< User-entered or generated pairing PIN.
     std::string deviceName;  ///< Friendly client name presented to the host.
     PairingIdentity identity;  ///< Client identity material presented during pairing.
+    bool requireServerPin = false;  ///< Run PIN pairing even if the host already knows the client.
   };
 
   /**
@@ -74,6 +76,7 @@ namespace network {
     bool success;  ///< True when pairing succeeded.
     bool alreadyPaired;  ///< True when the host was already paired before the request.
     std::string message;  ///< User-visible success or failure detail.
+    std::string serverCertificateFingerprint;  ///< SHA-256 pin established by the completed challenge.
   };
 
   /**
@@ -182,6 +185,7 @@ namespace network {
    * @param clientIdentity Optional client identity for authenticated requests.
    * @param serverInfo Output structure populated with parsed status data.
    * @param errorMessage Optional output for request or parse failures.
+   * @param serverCertificateFingerprint Saved SHA-256 pin, or empty for an older pairing.
    * @return true when host status was retrieved successfully.
    */
   bool query_server_info(
@@ -189,7 +193,8 @@ namespace network {
     uint16_t preferredHttpPort,
     const PairingIdentity *clientIdentity,
     HostPairingServerInfo *serverInfo,
-    std::string *errorMessage = nullptr
+    std::string *errorMessage = nullptr,
+    std::string_view serverCertificateFingerprint = {}
   );
 
   /**
@@ -201,6 +206,7 @@ namespace network {
    * @param apps Output vector populated with parsed app entries.
    * @param serverInfo Optional output populated with the latest host status data.
    * @param errorMessage Optional output for request or parse failures.
+   * @param serverCertificateFingerprint Saved SHA-256 pin, or empty for an older pairing.
    * @return true when the app list was retrieved successfully.
    */
   bool query_app_list(
@@ -209,7 +215,8 @@ namespace network {
     const PairingIdentity *clientIdentity,
     std::vector<HostAppEntry> *apps,
     HostPairingServerInfo *serverInfo = nullptr,
-    std::string *errorMessage = nullptr
+    std::string *errorMessage = nullptr,
+    std::string_view serverCertificateFingerprint = {}
   );
 
   /**
@@ -222,6 +229,7 @@ namespace network {
    * @param assetBytes Output vector populated with downloaded asset bytes.
    * @param errorMessage Optional output for request failures.
    * @param cancelRequested Optional flag checked during the transfer and before trying alternate asset paths.
+   * @param serverCertificateFingerprint Saved SHA-256 pin, or empty for an older pairing.
    * @return true when the asset was downloaded successfully.
    */
   bool query_app_asset(
@@ -231,7 +239,8 @@ namespace network {
     int appId,
     std::vector<unsigned char> *assetBytes,
     std::string *errorMessage = nullptr,
-    const std::atomic<bool> *cancelRequested = nullptr
+    const std::atomic<bool> *cancelRequested = nullptr,
+    std::string_view serverCertificateFingerprint = {}
   );
 
   /**
@@ -247,6 +256,7 @@ namespace network {
    * @param configuration Stream launch parameters including app ID and remote-input keys.
    * @param result Output populated with launch metadata required by moonlight-common-c.
    * @param errorMessage Optional output for request or parse failures.
+   * @param serverCertificateFingerprint Saved SHA-256 pin, or empty for an older pairing.
    * @return true when the host accepted the launch or resume request.
    */
   bool launch_or_resume_stream(
@@ -255,7 +265,8 @@ namespace network {
     const PairingIdentity &clientIdentity,
     const StreamLaunchConfiguration &configuration,
     StreamLaunchResult *result,
-    std::string *errorMessage = nullptr
+    std::string *errorMessage = nullptr,
+    std::string_view serverCertificateFingerprint = {}
   );
 
   /**
@@ -265,9 +276,10 @@ namespace network {
    * @param clientIdentity Paired client credentials used for the cancel request.
    * @param expectedAppId App the user confirmed; a different running app is never intentionally canceled.
    * @param errorMessage Receives transport, authorization or host rejection details.
+   * @param serverCertificateFingerprint Saved SHA-256 pin, or empty for an older pairing.
    * @return True when the host reports no running app, including an already stopped app.
    */
-  bool quit_host_app(const std::string &address, uint16_t preferredHttpPort, const PairingIdentity &clientIdentity, int expectedAppId, std::string *errorMessage = nullptr);
+  bool quit_host_app(const std::string &address, uint16_t preferredHttpPort, const PairingIdentity &clientIdentity, int expectedAppId, std::string *errorMessage = nullptr, std::string_view serverCertificateFingerprint = {});
 
   /**
    * @brief Pair the client with a host using the provided request parameters.
@@ -289,7 +301,7 @@ namespace network {
       std::string pathAndQuery;  ///< Raw HTTP path and query string.
       bool useTls = false;  ///< True when the request would normally use TLS.
       const PairingIdentity *tlsClientIdentity = nullptr;  ///< Optional client identity attached to TLS requests.
-      std::string expectedTlsCertificatePem;  ///< Optional pinned host certificate expected by the request.
+      std::string expectedTlsCertificatePem;  ///< Expected peer certificate in PEM or SHA-256 fingerprint form.
       int socketIoTimeoutMilliseconds = 0;  ///< Socket read/write timeout that the real transport would apply.
     };
 
@@ -299,6 +311,7 @@ namespace network {
     struct HostPairingHttpTestResponse {
       int statusCode = 0;  ///< HTTP status code returned to the caller.
       std::string body;  ///< HTTP response body returned to the caller.
+      std::string serverCertificateFingerprint;  ///< Fingerprint presented by a scripted TLS peer.
     };
 
     /**

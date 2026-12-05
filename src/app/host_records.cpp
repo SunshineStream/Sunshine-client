@@ -14,6 +14,7 @@
 #include <vector>
 
 // local includes
+#include "src/network/host_address.h"
 #include "src/platform/error_utils.h"
 
 namespace {
@@ -339,6 +340,20 @@ namespace app {
     return !normalize_ipv4_address(address).empty();
   }
 
+  std::string normalize_host_address(std::string_view address) {
+    while (!address.empty() && std::isspace(static_cast<unsigned char>(address.front())) != 0) {
+      address.remove_prefix(1);
+    }
+    while (!address.empty() && std::isspace(static_cast<unsigned char>(address.back())) != 0) {
+      address.remove_suffix(1);
+    }
+    if (address.find(':') == std::string_view::npos) {
+      return normalize_ipv4_address(address);
+    }
+    sockaddr_in6 ipv6 {};
+    return network::parse_ipv6_address(address, ipv6) ? network::format_ipv6_address(ipv6.sin6_addr, ipv6.sin6_scope_id) : std::string {};
+  }
+
   std::string build_default_host_display_name(std::string_view normalizedAddress) {
     return std::string("Host ") + std::string(normalizedAddress);
   }
@@ -386,21 +401,7 @@ namespace app {
   }
 
   bool host_matches_endpoint(const HostRecord &host, std::string_view normalizedAddress, uint16_t port) {
-    if (host.address != normalizedAddress) {
-      return false;
-    }
-
-    const uint16_t effectivePort = effective_host_port(port);
-    if (effective_host_port(host.port) == effectivePort) {
-      return true;
-    }
-    if (host.resolvedHttpPort != 0 && host.resolvedHttpPort == effectivePort) {
-      return true;
-    }
-    if (host.httpsPort != 0 && host.httpsPort == effectivePort) {
-      return true;
-    }
-    return false;
+    return host.address == normalizedAddress && effective_host_port(host.port) == effective_host_port(port);
   }
 
   bool validate_host_record(const HostRecord &record, std::string *errorMessage) {
@@ -412,14 +413,24 @@ namespace app {
       return append_error(errorMessage, "Host display name cannot contain tabs or new lines");
     }
 
-    if (const std::string normalizedAddress = normalize_ipv4_address(record.address); normalizedAddress.empty()) {
-      return append_error(errorMessage, "Host address must be a valid IPv4 address");
+    if (const std::string normalizedAddress = normalize_host_address(record.address); normalizedAddress.empty()) {
+      return append_error(errorMessage, "Host address must be a valid IP address");
     } else if (normalizedAddress != record.address) {
       return append_error(errorMessage, "Host address must already be normalized before saving");
     }
 
     if (record.port != 0 && effective_host_port(record.port) != record.port) {
       return append_error(errorMessage, "Host port override must be a valid non-zero TCP port");
+    }
+
+    const auto &pin = record.serverCertificateFingerprint;
+    if (!pin.empty() && (pin.size() != 64 || !std::all_of(pin.begin(), pin.end(), [](char digit) {
+                           return hex_value(digit) >= 0;
+                         }))) {
+      return append_error(errorMessage, "Host certificate pin must be a SHA-256 fingerprint");
+    }
+    if (!record.alternateAddress.empty() && (pin.empty() || normalize_host_address(record.alternateAddress) != record.alternateAddress || (record.address.find(':') != std::string::npos) == (record.alternateAddress.find(':') != std::string::npos))) {
+      return append_error(errorMessage, "Alternate host address must use the other IP family and have a certificate pin");
     }
 
     return true;
@@ -438,8 +449,8 @@ namespace app {
     }
 
     const std::vector<std::string_view> fields = split_string_view(line, '\t');
-    if (fields.size() != 6U) {
-      result->errors.push_back("Line " + std::to_string(lineNumber) + " must contain six tab-separated fields");
+    if (fields.size() != 6U && fields.size() != 9U) {
+      result->errors.push_back("Line " + std::to_string(lineNumber) + " must contain six or nine tab-separated fields");
       return;
     }
 
@@ -464,6 +475,14 @@ namespace app {
       port,
       pairingState,
     };
+    if (fields.size() == 9U) {
+      record.serverCertificateFingerprint = fields[6];
+      record.alternateAddress = fields[7];
+      if (!percent_decode(fields[8], &record.uuid)) {
+        result->errors.push_back("Line " + std::to_string(lineNumber) + " contains a malformed authenticated instance ID");
+        return;
+      }
+    }
 
     if (std::string errorMessage; !validate_host_record(record, &errorMessage)) {
       result->errors.push_back("Line " + std::to_string(lineNumber) + ": " + errorMessage);
@@ -508,6 +527,14 @@ namespace app {
       serializedRecords += serialize_cached_host_metadata(record);
       serializedRecords += '\t';
       serializedRecords += serialize_cached_app_list(record.apps);
+      if (!record.serverCertificateFingerprint.empty()) {
+        serializedRecords += '\t';
+        serializedRecords += record.serverCertificateFingerprint;
+        serializedRecords += '\t';
+        serializedRecords += record.alternateAddress;
+        serializedRecords += '\t';
+        serializedRecords += percent_encode(record.uuid);
+      }
       serializedRecords += '\n';
     }
 

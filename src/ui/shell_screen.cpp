@@ -2693,7 +2693,11 @@ namespace {
     }
 
     const bool hostRequiresManualPairing = app::host_requires_manual_pairing(state, address, port);
-    const bool clientIsEffectivelyPaired = serverInfo.pairingStatusCurrentClient && !hostRequiresManualPairing;
+    const bool clientIsEffectivelyPaired = serverInfo.pairingStatusCurrentClient && !hostRequiresManualPairing &&
+                                           (!host->serverCertificateFingerprint.empty() || host->pairingState == app::PairingState::paired);
+    if (serverInfo.pairingStatusCurrentClient && !clientIsEffectivelyPaired && !hostRequiresManualPairing) {
+      return false;
+    }
     const app::PairingState resolvedPairingState = clientIsEffectivelyPaired ? app::PairingState::paired : app::PairingState::not_paired;
     const bool pairingChanged = host->pairingState != resolvedPairingState;
     host->pairingState = resolvedPairingState;
@@ -2713,24 +2717,51 @@ namespace {
     return true;
   }
 
-  void apply_server_info_to_host(app::ClientState &state, const std::string &address, uint16_t port, const network::HostPairingServerInfo &serverInfo) {
-    auto apply_to_host = [&](app::HostRecord &host) {
-      bool persistedMetadataChanged = update_host_metadata_from_server_info(&host, address, serverInfo);
-      persistedMetadataChanged = update_host_pairing_from_server_info(state, &host, address, port, serverInfo) || persistedMetadataChanged;
+  /**
+   * @brief Apply a probe to its saved endpoint or to the host authenticated at a new endpoint.
+   * @param state Client host records.
+   * @param address Endpoint that answered the probe.
+   * @param port HTTP port of the responding instance.
+   * @param serverInfo Status and optional HTTPS certificate proof.
+   * @return True when the result belongs to a known host.
+   */
+  bool apply_server_info_to_host(app::ClientState &state, const std::string &address, uint16_t port, const network::HostPairingServerInfo &serverInfo) {
+    const auto apply_to_host = [&](app::HostRecord &host) {
+      if (!host.serverCertificateFingerprint.empty() && host.serverCertificateFingerprint != serverInfo.serverCertificateFingerprint) {
+        return;
+      }
+      bool persistedMetadataChanged = false;
+      if (host.serverCertificateFingerprint.empty() || (serverInfo.pairingStatusCurrentClient && (host.uuid.empty() || serverInfo.uuid == host.uuid))) {
+        const bool learnedIdentity = !host.serverCertificateFingerprint.empty() && host.uuid != serverInfo.uuid;
+        persistedMetadataChanged = update_host_metadata_from_server_info(&host, host.address, serverInfo) || learnedIdentity;
+      } else {
+        host.reachability = app::HostReachability::online;
+      }
+      persistedMetadataChanged = update_host_pairing_from_server_info(state, &host, host.address, host.port, serverInfo) || persistedMetadataChanged;
       state.hosts.dirty = state.hosts.dirty || persistedMetadataChanged;
     };
 
-    for (app::HostRecord &host : state.hosts.items) {
-      if (!app::host_matches_endpoint(host, address, port)) {
-        continue;
+    if (serverInfo.pairingStatusCurrentClient) {
+      if (auto *host = app::reconcile_verified_host_endpoint(state, address, port, serverInfo.serverCertificateFingerprint, serverInfo.uuid); host != nullptr) {
+        apply_to_host(*host);
+        return true;
       }
-      apply_to_host(host);
-      return;
+    }
+    for (app::HostRecord &host : state.hosts.items) {
+      if (app::host_matches_endpoint(host, address, port)) {
+        apply_to_host(host);
+        return true;
+      }
+      if (host.alternateAddress == address && app::effective_host_port(host.port) == app::effective_host_port(port)) {
+        return true;
+      }
     }
 
     if (state.hosts.activeLoaded && app::host_matches_endpoint(state.hosts.active, address, port)) {
       apply_to_host(state.hosts.active);
+      return true;
     }
+    return false;
   }
 
   std::string display_name_for_saved_file(const app::ClientState &state, const std::string &path) {
@@ -2923,7 +2954,8 @@ namespace {
     uint16_t port,
     const network::PairingIdentity *clientIdentity,
     std::string *message,
-    network::HostPairingServerInfo *serverInfoResult = nullptr
+    network::HostPairingServerInfo *serverInfoResult = nullptr,
+    std::string_view serverCertificateFingerprint = {}
   ) {
     if (!network::runtime_network_ready()) {
       if (message != nullptr) {
@@ -2933,7 +2965,7 @@ namespace {
     }
 
     network::HostPairingServerInfo serverInfo {};
-    if (std::string errorMessage; !network::query_server_info(address, port, clientIdentity, &serverInfo, &errorMessage)) {
+    if (std::string errorMessage; !network::query_server_info(address, port, clientIdentity, &serverInfo, &errorMessage, serverCertificateFingerprint)) {
       if (message != nullptr) {
         *message = std::move(errorMessage);
       }
@@ -2985,6 +3017,7 @@ namespace {
     bool success = false;  ///< Result published by the worker.
     std::string message;  ///< Diagnostic text published by the worker.
     network::HostPairingServerInfo serverInfo {};  ///< Metadata returned by the host.
+    std::string serverCertificateFingerprint;  ///< Saved pin for testing a known endpoint.
   };
 
   /**
@@ -3009,6 +3042,7 @@ namespace {
     std::string message;
     network::HostPairingServerInfo serverInfo;
     std::vector<app::HostAppRecord> apps;
+    std::string serverCertificateFingerprint;  ///< Pin of the host whose library is being fetched.
   };
 
   /**
@@ -3019,10 +3053,12 @@ namespace {
     std::atomic<bool> completed = false;  ///< Published once the worker has finished writing results.
     std::atomic<bool> cancelRequested = false;  ///< Set by the shell before handing off to a stream.
     std::string address;  ///< Host endpoint for the downloads.
-    uint16_t port = 0;  ///< Host HTTPS port.
+    uint16_t port = 0;  ///< Saved host HTTP port used to apply download results.
+    uint16_t httpsPort = 0;  ///< HTTPS transport port for artwork requests.
     std::vector<app::HostAppRecord> apps;  ///< Snapshot of the app library.
     std::vector<int> cachedAppIds;  ///< IDs whose artwork was stored successfully.
     std::size_t failureCount = 0;  ///< Downloads that failed before cancellation.
+    std::string serverCertificateFingerprint;  ///< Pin of the artwork server.
   };
 
   struct HostDiscoveryTaskState {
@@ -3042,8 +3078,13 @@ namespace {
       network::HostPairingServerInfo serverInfo;
       const network::PairingIdentity *clientIdentity = nullptr;
       ui::HostProbeResultQueue *resultQueue = nullptr;
+      std::string alternateAddress;  ///< Previously authenticated endpoint in the other IP family.
+      std::string serverCertificateFingerprint;  ///< Pin copied from the saved record.
+      std::string discoveredName;  ///< Name of a new host advertisement to authenticate.
     };
 
+    std::vector<ui::HostProbeResult> discoveryResults;  ///< Candidate results deferred until saved endpoints report.
+    std::vector<network::DiscoveredHost> pendingDiscovery;  ///< New endpoints waiting for their first probe.
     std::vector<std::unique_ptr<ProbeWorkerState>> workers;
     network::PairingIdentity clientIdentity;
     bool clientIdentityAvailable = false;
@@ -3123,7 +3164,8 @@ namespace {
       request.address,
       request.httpPort,
       result.success || result.alreadyPaired,
-      result.message
+      result.message,
+      result.serverCertificateFingerprint
     );
 
     logging::log(result.success || result.alreadyPaired ? logging::LogLevel::info : logging::LogLevel::warning, "pairing", result.message);
@@ -3196,6 +3238,7 @@ namespace {
     task->cancelRequested.store(false);
     task->address.clear();
     task->port = 0;
+    task->httpsPort = 0;
     task->apps.clear();
     task->cachedAppIds.clear();
     task->failureCount = 0;
@@ -3226,6 +3269,7 @@ namespace {
     }
 
     task->workers.clear();
+    task->discoveryResults.clear();
     task->clientIdentity = {};
     task->clientIdentityAvailable = false;
     ui::reset_host_probe_result_queue(&task->resultQueue);
@@ -3337,7 +3381,7 @@ namespace {
     auto *task = static_cast<ConnectionTestTaskState *>(context);
     network::PairingIdentity clientIdentity {};
     const network::PairingIdentity *clientIdentityPointer = try_load_saved_pairing_identity(&clientIdentity) ? &clientIdentity : nullptr;
-    task->success = test_tcp_host_connection(task->address, task->port, clientIdentityPointer, &task->message, &task->serverInfo);
+    task->success = test_tcp_host_connection(task->address, task->port, clientIdentityPointer, &task->message, &task->serverInfo, task->serverCertificateFingerprint);
     task->completed.store(true);
     return 0;
   }
@@ -3356,6 +3400,13 @@ namespace {
     }
     task->address = update.requests.connectionTestAddress;
     task->port = app::effective_host_port(update.requests.connectionTestPort);
+    task->serverCertificateFingerprint.clear();
+    for (const auto &host : state.hosts.items) {
+      if (app::host_matches_endpoint(host, task->address, task->port) || (host.alternateAddress == task->address && app::effective_host_port(host.port) == task->port)) {
+        task->serverCertificateFingerprint = host.serverCertificateFingerprint;
+        break;
+      }
+    }
     task->success = false;
     task->message.clear();
     task->serverInfo = {};
@@ -3412,13 +3463,13 @@ namespace {
     }
 
     const std::string address = host->address;
-    const uint16_t port = host->resolvedHttpPort == 0 ? app::effective_host_port(host->port) : host->resolvedHttpPort;
+    const uint16_t port = app::effective_host_port(host->port);
     network::PairingIdentity clientIdentity {};
     const network::PairingIdentity *clientIdentityPointer = try_load_saved_pairing_identity(&clientIdentity) ? &clientIdentity : nullptr;
 
     std::string resultMessage;
     network::HostPairingServerInfo serverInfo {};
-    if (!test_tcp_host_connection(address, port, clientIdentityPointer, &resultMessage, &serverInfo)) {
+    if (!test_tcp_host_connection(address, port, clientIdentityPointer, &resultMessage, &serverInfo, host->serverCertificateFingerprint)) {
       for (app::HostRecord &mutableHost : state.hosts.items) {
         if (mutableHost.address == address && app::effective_host_port(mutableHost.port) == app::effective_host_port(port)) {
           mutableHost.reachability = app::HostReachability::offline;
@@ -3459,16 +3510,22 @@ namespace {
       return -1;
     }
 
-    worker->success = test_tcp_host_connection(worker->address, worker->port, worker->clientIdentity, nullptr, &worker->serverInfo);
-    ui::publish_host_probe_result(
-      worker->resultQueue,
-      {
-        worker->address,
-        worker->port,
-        worker->success,
-        worker->serverInfo,
-      }
-    );
+    worker->success = test_tcp_host_connection(worker->address, worker->port, worker->clientIdentity, nullptr, &worker->serverInfo, worker->serverCertificateFingerprint);
+    std::string reachedAddress = worker->address;
+    std::string previousAddress;
+    if (!worker->success && !worker->alternateAddress.empty() && test_tcp_host_connection(worker->alternateAddress, worker->port, worker->clientIdentity, nullptr, &worker->serverInfo, worker->serverCertificateFingerprint)) {
+      worker->success = true;
+      reachedAddress = worker->alternateAddress;
+      previousAddress = worker->address;
+    }
+    ui::publish_host_probe_result(worker->resultQueue, {
+                                                         std::move(reachedAddress),
+                                                         worker->port,
+                                                         worker->success,
+                                                         worker->serverInfo,
+                                                         worker->discoveredName,
+                                                         std::move(previousAddress),
+                                                       });
     worker->completed.store(true);
     return 0;
   }
@@ -3490,10 +3547,11 @@ namespace {
    * @brief Apply discovered hosts and save any changes to persistent host records.
    * @param state Client state receiving discovered hosts.
    * @param task Discovery worker state.
+   * @param probeTask Worker state for authenticating previously unknown endpoints.
    * @param nextHostProbeTick Receives the next scheduled probe time.
    * @param feedback Repaints the shell during the save.
    */
-  void finish_host_discovery_task_if_ready(app::ClientState &state, HostDiscoveryTaskState *task, Uint32 *nextHostProbeTick, const ShellSaveFeedback &feedback) {
+  void finish_host_discovery_task_if_ready(app::ClientState &state, HostDiscoveryTaskState *task, HostProbeTaskState &probeTask, Uint32 *nextHostProbeTick, const ShellSaveFeedback &feedback) {
     if (task == nullptr || task->thread == nullptr || !task->completed.load()) {
       return;
     }
@@ -3516,10 +3574,23 @@ namespace {
       return;
     }
 
-    std::size_t persistedHostCount = 0U;
+    const bool hasPinnedHosts = std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [](const app::HostRecord &host) {
+      return !host.serverCertificateFingerprint.empty();
+    });
     for (const network::DiscoveredHost &host : discoveredHosts) {
-      if (app::merge_discovered_host(state, host.displayName, host.address, host.port)) {
-        ++persistedHostCount;
+      if (!hasPinnedHosts) {
+        app::merge_discovered_host(state, host.displayName, host.address, host.port);
+        continue;
+      }
+      const bool known = std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [&](const app::HostRecord &saved) {
+        return app::host_matches_endpoint(saved, host.address, host.port) ||
+               (saved.alternateAddress == host.address && app::effective_host_port(saved.port) == app::effective_host_port(host.port));
+      });
+      const bool pending = std::any_of(probeTask.pendingDiscovery.begin(), probeTask.pendingDiscovery.end(), [&](const network::DiscoveredHost &queued) {
+        return queued.address == host.address && queued.port == host.port;
+      });
+      if (!known && !pending) {
+        probeTask.pendingDiscovery.push_back(host);
       }
     }
 
@@ -3531,7 +3602,7 @@ namespace {
     } else {
       logging::info("hosts", "Auto discovery completed without finding any GameStream-compatible hosts. If you are using xemu's default user-mode network, use TAP networking or add the host manually.");
     }
-    if (persistedHostCount > 0U && state.hosts.dirty) {
+    if (!hasPinnedHosts && state.hosts.dirty) {
       persist_hosts(state, feedback);
     }
   }
@@ -3541,21 +3612,38 @@ namespace {
       return;
     }
 
-    const std::vector<ui::HostProbeResult> results = ui::drain_host_probe_results(&task->resultQueue);
+    auto results = ui::drain_host_probe_results(&task->resultQueue);
+    // An address change is only safe after the old endpoint reports its status.
+    const auto firstCandidate = std::stable_partition(results.begin(), results.end(), [](const ui::HostProbeResult &result) {
+      return result.discoveredName.empty();
+    });
+    task->discoveryResults.insert(task->discoveryResults.end(), std::make_move_iterator(firstCandidate), std::make_move_iterator(results.end()));
+    results.erase(firstCandidate, results.end());
+    if (ui::host_probe_result_round_complete(task->resultQueue)) {
+      results.insert(results.end(), std::make_move_iterator(task->discoveryResults.begin()), std::make_move_iterator(task->discoveryResults.end()));
+      task->discoveryResults.clear();
+    }
+    const bool applyResults = state.shell.activeScreen == app::ScreenId::hosts && state.hosts.loaded;
     for (const ui::HostProbeResult &result : results) {
-      if (result.success) {
-        if (state.shell.activeScreen == app::ScreenId::hosts && state.hosts.loaded) {
-          apply_server_info_to_host(state, result.address, result.port, result.serverInfo);
-          task->metadataChanged = task->metadataChanged || state.hosts.dirty;
+      if (!result.success) {
+        if (applyResults && result.discoveredName.empty()) {
+          mark_host_offline(state, result.address, result.port);
         }
-        ++task->onlineCount;
+        ++task->offlineCount;
         continue;
       }
-
-      if (state.shell.activeScreen == app::ScreenId::hosts && state.hosts.loaded) {
-        mark_host_offline(state, result.address, result.port);
+      if (applyResults) {
+        if (!result.previousAddress.empty()) {
+          mark_host_offline(state, result.previousAddress, result.port);
+        }
+        const bool known = apply_server_info_to_host(state, result.address, result.port, result.serverInfo);
+        if (!known && !result.discoveredName.empty()) {
+          app::merge_discovered_host(state, result.discoveredName, result.address, result.port);
+          apply_server_info_to_host(state, result.address, result.port, result.serverInfo);
+        }
+        task->metadataChanged = task->metadataChanged || state.hosts.dirty;
       }
-      ++task->offlineCount;
+      ++task->onlineCount;
     }
   }
 
@@ -3616,21 +3704,35 @@ namespace {
 
     reset_host_probe_task(task);
     task->clientIdentityAvailable = try_load_saved_pairing_identity(&task->clientIdentity);
-    ui::begin_host_probe_result_round(&task->resultQueue, state.hosts.items.size());
-    for (const app::HostRecord &host : state.hosts.items) {
-      auto worker = std::make_unique<HostProbeTaskState::ProbeWorkerState>();
-      worker->address = host.address;
-      worker->port = app::effective_host_port(host.port);
+    auto pendingDiscovery = std::move(task->pendingDiscovery);
+    task->pendingDiscovery.clear();
+    ui::begin_host_probe_result_round(&task->resultQueue, state.hosts.items.size() + pendingDiscovery.size());
+    const auto start_probe = [&](std::unique_ptr<HostProbeTaskState::ProbeWorkerState> worker) {
       worker->clientIdentity = task->clientIdentityAvailable ? &task->clientIdentity : nullptr;
       worker->resultQueue = &task->resultQueue;
       worker->thread = SDL_CreateThread(run_host_probe_task, "probe-saved-host", worker.get());
       if (worker->thread == nullptr) {
-        logging::error("hosts", "Failed to start the saved-host refresh worker for " + host.address + ": " + SDL_GetError());
+        logging::error("hosts", "Failed to start the host refresh worker for " + worker->address + ": " + SDL_GetError());
         ui::skip_host_probe_result_target(&task->resultQueue);
-        continue;
+        return;
       }
 
       task->workers.push_back(std::move(worker));
+    };
+    for (const app::HostRecord &host : state.hosts.items) {
+      auto worker = std::make_unique<HostProbeTaskState::ProbeWorkerState>();
+      worker->address = host.address;
+      worker->port = app::effective_host_port(host.port);
+      worker->alternateAddress = host.alternateAddress;
+      worker->serverCertificateFingerprint = host.serverCertificateFingerprint;
+      start_probe(std::move(worker));
+    }
+    for (auto &candidate : pendingDiscovery) {
+      auto worker = std::make_unique<HostProbeTaskState::ProbeWorkerState>();
+      worker->address = std::move(candidate.address);
+      worker->port = app::effective_host_port(candidate.port);
+      worker->discoveredName = std::move(candidate.displayName);
+      start_probe(std::move(worker));
     }
     if (task->workers.empty()) {
       reset_host_probe_task(task);
@@ -3694,6 +3796,7 @@ namespace {
       update.requests.pairingPin,
       {},
       {},
+      true,
     };
 
     attempt->thread = create_pairing_thread(run_pairing_task, "pair-host", PAIRING_THREAD_STACK_SIZE, attempt.get());
@@ -3731,8 +3834,8 @@ namespace {
 
     std::vector<network::HostAppEntry> fetchedApps;
     errorMessage.clear();
-    task->success = network::query_app_list(task->address, task->port, &clientIdentity, &fetchedApps, &task->serverInfo, &errorMessage);
-    task->serverInfoAvailable = task->serverInfo.httpPort != 0 || task->serverInfo.httpsPort != 0 || !task->serverInfo.hostName.empty() || !task->serverInfo.uuid.empty();
+    task->success = network::query_app_list(task->address, task->port, &clientIdentity, &fetchedApps, &task->serverInfo, &errorMessage, task->serverCertificateFingerprint);
+    task->serverInfoAvailable = task->serverCertificateFingerprint.empty() ? task->serverInfo.httpPort != 0 : task->serverInfo.serverCertificateFingerprint == task->serverCertificateFingerprint;
     if (!task->success) {
       task->message = errorMessage.empty() ? "Failed to fetch the host app list" : errorMessage;
       task->completed.store(true);
@@ -3743,7 +3846,10 @@ namespace {
 
     task->apps.clear();
     task->apps.reserve(fetchedApps.size());
-    const std::string hostIdentity = !task->serverInfo.uuid.empty() ? task->serverInfo.uuid : task->address;
+    std::string hostIdentity = !task->serverInfo.uuid.empty() ? task->serverInfo.uuid : task->address;
+    if (task->port != app::DEFAULT_HOST_PORT) {
+      hostIdentity += ":" + std::to_string(task->port);
+    }
     for (const network::HostAppEntry &entry : fetchedApps) {
       const std::string cacheKey = startup::build_cover_art_cache_key(hostIdentity, task->address, entry.id);
       task->apps.push_back({
@@ -3832,7 +3938,8 @@ namespace {
 
     reset_app_list_task(task);
     task->address = host->address;
-    task->port = host->resolvedHttpPort == 0 ? app::effective_host_port(host->port) : host->resolvedHttpPort;
+    task->port = app::effective_host_port(host->port);
+    task->serverCertificateFingerprint = host->serverCertificateFingerprint;
     task->thread = SDL_CreateThread(run_app_list_task, "fetch-app-list", task);
     if (task->thread == nullptr) {
       const std::string errorMessage = std::string("Failed to start the app-list fetch task: ") + SDL_GetError();
@@ -3878,7 +3985,7 @@ namespace {
       }
 
       std::vector<unsigned char> assetBytes;
-      if (!network::query_app_asset(task->address, task->port, &clientIdentity, appRecord.id, &assetBytes, nullptr, &task->cancelRequested)) {
+      if (!network::query_app_asset(task->address, task->httpsPort, &clientIdentity, appRecord.id, &assetBytes, nullptr, &task->cancelRequested, task->serverCertificateFingerprint)) {
         if (!task->cancelRequested.load()) {
           ++task->failureCount;
         }
@@ -3955,8 +4062,10 @@ namespace {
 
     reset_app_art_task(task);
     task->address = host->address;
-    task->port = host->httpsPort == 0 ? app::effective_host_port(host->port) : host->httpsPort;
+    task->port = app::effective_host_port(host->port);
+    task->httpsPort = host->httpsPort == 0 ? task->port : host->httpsPort;
     task->apps = host->apps;
+    task->serverCertificateFingerprint = host->serverCertificateFingerprint;
     task->thread = SDL_CreateThread(run_app_art_task, "fetch-app-art", task);
     if (task->thread == nullptr) {
       logging::error("apps", std::string("Failed to start the cover-art fetch task: ") + SDL_GetError());
@@ -5431,7 +5540,7 @@ namespace {
   int run_app_quit_task(void *context) {  // NOSONAR(cpp:S5008) SDL thread callback ABI
     auto &task = *static_cast<AppQuitTaskState *>(context);
     if (network::PairingIdentity identity {}; load_saved_pairing_identity_for_streaming(&identity, &task.message)) {
-      task.success = network::quit_host_app(task.target.address, task.target.port, identity, task.target.appId, &task.message);
+      task.success = network::quit_host_app(task.target.address, task.target.port, identity, task.target.appId, &task.message, task.target.serverCertificateFingerprint);
     }
     task.completed.store(true);
     return 0;
@@ -5761,7 +5870,7 @@ namespace {
     finish_app_list_task_if_ready(state, &runtime->appListTask, runtime->saveFeedback);
     finish_app_quit_task(state, runtime->appQuitTask, runtime->saveFeedback);
     collect_app_art_task(state, &runtime->appArtTask, &resources->coverArtTextureCache);
-    finish_host_discovery_task_if_ready(state, &runtime->hostDiscoveryTask, &runtime->nextHostProbeTick, runtime->saveFeedback);
+    finish_host_discovery_task_if_ready(state, &runtime->hostDiscoveryTask, runtime->hostProbeTask, &runtime->nextHostProbeTick, runtime->saveFeedback);
     finish_host_probe_task_if_ready(state, &runtime->hostProbeTask, runtime->saveFeedback);
   }
 
@@ -5879,7 +5988,7 @@ namespace {
     }
 
     initialize_shell_runtime(state, runtime);
-    finish_host_discovery_task_if_ready(state, &runtime->hostDiscoveryTask, &runtime->nextHostProbeTick, runtime->saveFeedback);
+    finish_host_discovery_task_if_ready(state, &runtime->hostDiscoveryTask, runtime->hostProbeTask, &runtime->nextHostProbeTick, runtime->saveFeedback);
     finish_host_probe_task_if_ready(state, &runtime->hostProbeTask, runtime->saveFeedback);
     app::AppUpdate settingsUpdate {};
     settingsUpdate.persistence.settingsChanged = state.settings.dirty;

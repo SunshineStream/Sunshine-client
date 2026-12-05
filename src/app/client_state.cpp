@@ -14,6 +14,7 @@
 
 // local includes
 #include "src/app/stream_bitrate.h"
+#include "src/network/host_address.h"
 #include "src/network/host_pairing.h"
 #include "src/platform/filesystem_utils.h"
 #include "src/startup/storage_paths.h"
@@ -25,11 +26,8 @@ namespace {
   constexpr std::size_t LOG_VIEWER_FAST_SCROLL_STEP = 8U;
   constexpr std::size_t HOST_TOOLBAR_BUTTON_COUNT = 3U;
   constexpr std::size_t DEFAULT_EMPTY_HOSTS_TOOLBAR_INDEX = HOST_TOOLBAR_BUTTON_COUNT - 1U;
-  constexpr std::size_t ADD_HOST_KEYPAD_COLUMN_COUNT = 3U;
   constexpr const char *DELETE_SAVED_FILE_MENU_ID_PREFIX = "delete-saved-file:";
   constexpr const char *SETTINGS_CATEGORY_PREFIX = "settings-category:";
-  constexpr std::array<char, 10> ADD_HOST_ADDRESS_KEYPAD_CHARACTERS {'1', '2', '3', '4', '5', '6', '7', '8', '9', '0'};
-  constexpr std::array<char, 10> ADD_HOST_PORT_KEYPAD_CHARACTERS {'1', '2', '3', '4', '5', '6', '7', '8', '9', '0'};
 #ifdef SUNSHINE_NATIVE_CLIENT
   constexpr std::array<int, 7> STREAM_FRAMERATE_OPTIONS {24, 30, 50, 60, 90, 100, 120};
   constexpr std::array<int, 20> STREAM_BITRATE_OPTIONS {1000, 2000, 3000, 5000, 8000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 50000, 60000, 70000, 80000, 90000, 100000, 120000, 150000};
@@ -47,25 +45,12 @@ namespace {
 #endif
 
   /**
-   * @brief Describes the keypad characters available for the active add-host field.
+   * @brief Return the characters available on the active host-entry keypad.
+   * @param state Current host-entry state.
+   * @return Key labels in display order.
    */
-  struct AddHostKeypadLayout {
-    const char *characters;  ///< Null-terminated backing storage for the keypad characters.
-    std::size_t buttonCount;  ///< Number of selectable keypad buttons in the layout.
-  };
-
-  /**
-   * @brief Returns the keypad character layout for the active add-host field.
-   *
-   * @param state Current client state containing the active add-host field.
-   * @return The keypad layout that matches the active add-host field.
-   */
-  AddHostKeypadLayout add_host_keypad_layout(const app::ClientState &state) {
-    if (state.addHostDraft.activeField == app::AddHostField::address) {
-      return {ADD_HOST_ADDRESS_KEYPAD_CHARACTERS.data(), ADD_HOST_ADDRESS_KEYPAD_CHARACTERS.size()};
-    }
-
-    return {ADD_HOST_PORT_KEYPAD_CHARACTERS.data(), ADD_HOST_PORT_KEYPAD_CHARACTERS.size()};
+  std::string_view add_host_keypad_layout(const app::ClientState &state) {
+    return state.addHostDraft.activeField == app::AddHostField::ipv6_address ? app::ADD_HOST_IPV6_KEYS : app::ADD_HOST_NUMERIC_KEYS;
   }
 
   /**
@@ -76,16 +61,19 @@ namespace {
    * @return True when a keypad character was written to @p character.
    */
   bool selected_add_host_keypad_character(const app::ClientState &state, char *character) {
-    const AddHostKeypadLayout layout = add_host_keypad_layout(state);
-    if (character == nullptr || layout.buttonCount == 0U) {
+    const auto layout = add_host_keypad_layout(state);
+    if (character == nullptr || layout.size() == 0U) {
       return false;
     }
 
-    *character = layout.characters[state.addHostDraft.keypad.selectedButtonIndex % layout.buttonCount];
+    *character = layout[state.addHostDraft.keypad.selectedButtonIndex % layout.size()];
     return true;
   }
 
   std::string add_host_field_menu_id(app::AddHostField field) {
+    if (field == app::AddHostField::ipv6_address) {
+      return "edit-ipv6-address";
+    }
     return field == app::AddHostField::address ? "edit-address" : "edit-port";
   }
 
@@ -303,7 +291,8 @@ namespace {
   }
 
   std::string pairing_reset_endpoint_key(std::string_view address, uint16_t port) {
-    return app::normalize_ipv4_address(address) + ":" + std::to_string(app::effective_host_port(port));
+    const std::string normalized = app::normalize_host_address(address);
+    return normalized.empty() ? std::string {} : network::format_host_endpoint(normalized, app::effective_host_port(port));
   }
 
   void remember_deleted_host_pairing(app::ClientState &state, const app::HostRecord &host) {
@@ -600,6 +589,9 @@ namespace {
                                         {"save-host", "Save Host", "Store this host in the saved host list and return to the home screen.", true},
                                       });
           }
+#ifndef NXDK
+          items.push_back({"edit-ipv6-address", "IPv6 Address", "Enter an IPv6 address and an interface index for a link-local host.", true});
+#endif
           items.push_back({"cancel-add-host", "Cancel", "Discard the current host draft and return without saving.", true});
           return items;
         }
@@ -880,6 +872,9 @@ namespace {
   std::size_t modal_action_count(const app::ClientState &state) {
     switch (state.modal.id) {
       case app::ModalId::host_actions:
+        if (const auto *host = app::selected_host(state); host != nullptr && host->pairingState == app::PairingState::paired) {
+          return 5U;
+        }
         return 4U;
       case app::ModalId::app_actions:
         return app::selected_app(state) != nullptr && app::selected_app(state)->running ? 5U : 4U;
@@ -922,11 +917,17 @@ namespace {
     state.addHostDraft.activeField = field;
     state.addHostDraft.keypad.visible = true;
     state.addHostDraft.keypad.selectedButtonIndex = 0U;
-    state.addHostDraft.keypad.stagedInput = field == app::AddHostField::address ? state.addHostDraft.addressInput : state.addHostDraft.portInput;
+    state.addHostDraft.keypad.stagedInput = field == app::AddHostField::port ? state.addHostDraft.portInput : state.addHostDraft.addressInput;
     auto &keypad = state.addHostDraft.keypad;
     keypad.addressOctets = {};
     keypad.activeOctet = 0U;
     keypad.replaceOctet = true;
+    if (field == app::AddHostField::ipv6_address && keypad.stagedInput.find(':') == std::string::npos) {
+      keypad.stagedInput.clear();
+    }
+    if (field == app::AddHostField::address && keypad.stagedInput.find(':') != std::string::npos) {
+      keypad.stagedInput.clear();
+    }
     if (field == app::AddHostField::address) {
       std::size_t start = 0U;
       for (auto &octet : keypad.addressOctets) {
@@ -939,7 +940,7 @@ namespace {
       }
     }
     state.addHostDraft.validationMessage.clear();
-    state.shell.statusMessage = field == app::AddHostField::address ? "Editing host address" : "Editing host port";
+    state.shell.statusMessage = field == app::AddHostField::port ? "Editing host port" : "Editing host address";
     rebuild_menu(state, add_host_field_menu_id(field));
   }
 
@@ -950,7 +951,7 @@ namespace {
   }
 
   void accept_add_host_keypad(app::ClientState &state) {
-    if (state.addHostDraft.activeField == app::AddHostField::address) {
+    if (state.addHostDraft.activeField != app::AddHostField::port) {
       state.addHostDraft.addressInput = state.addHostDraft.keypad.stagedInput;
       state.shell.statusMessage = "Updated host address";
     } else {
@@ -969,15 +970,16 @@ namespace {
   }
 
   bool move_add_host_keypad_selection(app::ClientState &state, int rowDelta, int columnDelta) {
-    const AddHostKeypadLayout layout = add_host_keypad_layout(state);
-    if (layout.buttonCount == 0U) {
+    const auto layout = add_host_keypad_layout(state);
+    const auto columns = state.addHostDraft.activeField == app::AddHostField::ipv6_address ? app::ADD_HOST_IPV6_COLUMNS : app::ADD_HOST_NUMERIC_COLUMNS;
+    if (layout.size() == 0U) {
       return false;
     }
 
-    const auto rowCount = static_cast<int>((layout.buttonCount + ADD_HOST_KEYPAD_COLUMN_COUNT - 1U) / ADD_HOST_KEYPAD_COLUMN_COUNT);
-    const std::size_t currentIndex = state.addHostDraft.keypad.selectedButtonIndex % layout.buttonCount;
-    const auto currentRow = static_cast<int>(currentIndex / ADD_HOST_KEYPAD_COLUMN_COUNT);
-    const auto currentColumn = static_cast<int>(currentIndex % ADD_HOST_KEYPAD_COLUMN_COUNT);
+    const auto rowCount = static_cast<int>((layout.size() + columns - 1U) / columns);
+    const std::size_t currentIndex = state.addHostDraft.keypad.selectedButtonIndex % layout.size();
+    const auto currentRow = static_cast<int>(currentIndex / columns);
+    const auto currentColumn = static_cast<int>(currentIndex % columns);
 
     auto wrap_index = [](int value, int count) {
       if (count <= 0) {
@@ -995,13 +997,13 @@ namespace {
     int targetColumn = currentColumn;
     if (rowDelta != 0) {
       targetRow = wrap_index(currentRow + rowDelta, rowCount);
-      const std::size_t rowStart = static_cast<std::size_t>(targetRow) * ADD_HOST_KEYPAD_COLUMN_COUNT;
-      const std::size_t rowWidth = std::min<std::size_t>(ADD_HOST_KEYPAD_COLUMN_COUNT, layout.buttonCount - rowStart);
+      const std::size_t rowStart = static_cast<std::size_t>(targetRow) * columns;
+      const std::size_t rowWidth = std::min<std::size_t>(columns, layout.size() - rowStart);
       targetColumn = static_cast<int>(std::min<std::size_t>(currentColumn, rowWidth - 1U));
     }
 
-    const std::size_t targetRowStart = static_cast<std::size_t>(targetRow) * ADD_HOST_KEYPAD_COLUMN_COUNT;
-    if (const std::size_t targetRowWidth = std::min<std::size_t>(ADD_HOST_KEYPAD_COLUMN_COUNT, layout.buttonCount - targetRowStart); columnDelta != 0 && targetRowWidth > 0U) {
+    const std::size_t targetRowStart = static_cast<std::size_t>(targetRow) * columns;
+    if (const std::size_t targetRowWidth = std::min<std::size_t>(columns, layout.size() - targetRowStart); columnDelta != 0 && targetRowWidth > 0U) {
       targetColumn = wrap_index(targetColumn + columnDelta, static_cast<int>(targetRowWidth));
     }
 
@@ -1071,7 +1073,10 @@ namespace {
         move_address_octet(state, 1);
       }
     } else {
-      keypad.stagedInput.push_back(character);
+      const std::size_t maxLength = state.addHostDraft.activeField == app::AddHostField::port ? 5 : 56;
+      if (keypad.stagedInput.size() < maxLength) {
+        keypad.stagedInput.push_back(character);
+      }
     }
     state.addHostDraft.validationMessage.clear();
     state.addHostDraft.connectionMessage.clear();
@@ -1100,10 +1105,10 @@ namespace {
   }
 
   bool normalize_add_host_inputs(const app::ClientState &state, std::string *normalizedAddress, uint16_t *parsedPort, std::string *errorMessage) {
-    const std::string address = app::normalize_ipv4_address(state.addHostDraft.addressInput);
+    const std::string address = app::normalize_host_address(state.addHostDraft.addressInput);
     if (address.empty()) {
       if (errorMessage != nullptr) {
-        *errorMessage = "Enter a valid IPv4 host address";
+        *errorMessage = "Enter a valid IP address";
       }
       return false;
     }
@@ -1416,7 +1421,7 @@ namespace {
    * @param update Update structure that receives the pairing request details.
    */
   void request_host_pairing(app::ClientState &state, const app::HostRecord &host, app::AppUpdate *update) {
-    if (const uint16_t pairingPort = host.resolvedHttpPort == 0U ? host.port : host.resolvedHttpPort; !enter_pair_host_screen(state, host.address, pairingPort)) {
+    if (!enter_pair_host_screen(state, host.address, app::effective_host_port(host.port))) {
       return;
     }
 
@@ -1600,6 +1605,10 @@ namespace {
       case 3:
         open_modal(state, app::ModalId::host_details);
         return true;
+      case 4:
+        close_modal_and_mark_closed(state, update);
+        request_host_pairing(state, *host, update);
+        return true;
       default:
         return true;
     }
@@ -1663,7 +1672,7 @@ namespace {
         return true;
       case 4:
         if (appRecord.running) {
-          state.appQuit = {host->address, host->port, appRecord.id, appRecord.name, false};
+          state.appQuit = {host->address, host->port, appRecord.id, appRecord.name, false, host->serverCertificateFingerprint};
           open_confirmation(state, app::ConfirmationAction::quit_app, "Quit " + appRecord.name + "?", {"The app will close on your PC. Unsaved progress may be lost."});
           state.confirmation.returnModal = app::ModalId::app_actions;
           state.confirmation.returnActionIndex = 4;
@@ -2074,13 +2083,18 @@ namespace app {
   }
 
   bool merge_discovered_host(ClientState &state, std::string displayName, const std::string &address, uint16_t port) {
-    const std::string normalizedAddress = normalize_ipv4_address(address);
+    const std::string normalizedAddress = normalize_host_address(address);
     if (normalizedAddress.empty()) {
       return false;
     }
 
     const uint16_t effectivePort = effective_host_port(port);
     const uint16_t storedPort = effectivePort == DEFAULT_HOST_PORT ? 0 : effectivePort;
+    if (std::any_of(state.hosts.items.begin(), state.hosts.items.end(), [&](const HostRecord &host) {
+          return host.alternateAddress == normalizedAddress && effective_host_port(host.port) == effectivePort;
+        })) {
+      return false;
+    }
     if (HostRecord *host = find_host_by_endpoint(state.hosts.items, normalizedAddress, effectivePort); host != nullptr) {
       bool persistedMetadataChanged = false;
       if (const std::string defaultDisplayName = build_default_host_display_name(host->address); !displayName.empty() && (host->displayName.empty() || host->displayName == defaultDisplayName)) {
@@ -2116,6 +2130,69 @@ namespace app {
     }
     clamp_selected_host_index(state);
     return true;
+  }
+
+  HostRecord *reconcile_verified_host_endpoint(ClientState &state, const std::string &address, uint16_t port, std::string_view fingerprint, std::string_view uuid) {
+    if (fingerprint.empty()) {
+      return nullptr;
+    }
+    auto &hosts = state.hosts.items;
+    const auto known = std::find_if(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
+      return host.serverCertificateFingerprint == fingerprint;
+    });
+    if (known == hosts.end() || (!known->uuid.empty() && known->uuid != uuid) || host_matches_endpoint(*known, address, port) || std::any_of(std::next(known), hosts.end(), [&](const HostRecord &host) {
+          return host.serverCertificateFingerprint == fingerprint;
+        })) {
+      return nullptr;
+    }
+
+    const bool samePort = effective_host_port(known->port) == effective_host_port(port);
+    const bool dualStack = samePort && (known->address.find(':') != std::string::npos) != (address.find(':') != std::string::npos);
+    if (!samePort && known->reachability != HostReachability::offline) {
+      return nullptr;
+    }
+    auto candidate = std::find_if(hosts.begin(), hosts.end(), [&](const HostRecord &host) {
+      return host_matches_endpoint(host, address, port);
+    });
+    if (candidate != hosts.end() && (candidate->pairingState == PairingState::paired || !candidate->serverCertificateFingerprint.empty())) {
+      return nullptr;
+    }
+
+    const auto knownIndex = static_cast<std::size_t>(known - hosts.begin());
+    const auto candidateIndex = static_cast<std::size_t>(candidate - hosts.begin());
+    std::size_t resultIndex = knownIndex;
+    bool changed = false;
+    if (known->reachability == HostReachability::offline) {
+      if (dualStack) {
+        known->alternateAddress = known->address;
+      } else if (!samePort) {
+        known->alternateAddress.clear();
+      }
+      known->address = address;
+      known->port = effective_host_port(port) == DEFAULT_HOST_PORT ? 0 : port;
+      known->reachability = HostReachability::online;
+      changed = true;
+    } else if (dualStack && known->alternateAddress != address) {
+      known->alternateAddress = address;
+      changed = true;
+    }
+    if (candidate != hosts.end()) {
+      hosts.erase(candidate);
+      changed = true;
+      if (candidateIndex < knownIndex) {
+        --resultIndex;
+      }
+      if (state.hosts.selectedHostIndex == candidateIndex || state.hosts.selectedHostIndex == knownIndex) {
+        state.hosts.selectedHostIndex = resultIndex;
+      } else if (state.hosts.selectedHostIndex > candidateIndex) {
+        --state.hosts.selectedHostIndex;
+      }
+    }
+    if (state.hosts.selectedHostIndex == resultIndex && state.hosts.focusArea == HostsFocusArea::grid) {
+      remember_host_selection(state, hosts[resultIndex]);
+    }
+    state.hosts.dirty = state.hosts.dirty || changed;
+    return &hosts[resultIndex];
   }
 
   void replace_saved_files(ClientState &state, std::vector<startup::SavedFileEntry> savedFiles) {
@@ -2162,7 +2239,7 @@ namespace app {
     state.shell.statusMessage = std::move(message);
   }
 
-  bool apply_pairing_result(ClientState &state, const std::string &address, uint16_t port, bool success, std::string message) {
+  bool apply_pairing_result(ClientState &state, const std::string &address, uint16_t port, bool success, std::string message, std::string_view serverCertificateFingerprint) {
     state.pairingDraft.targetAddress = address;
     state.pairingDraft.targetPort = effective_host_port(port);
     state.pairingDraft.stage = success ? PairingStage::paired : PairingStage::failed;
@@ -2179,6 +2256,13 @@ namespace app {
 
     if (success) {
       clear_deleted_host_pairing(state, address, port);
+      if (!serverCertificateFingerprint.empty()) {
+        if (host->serverCertificateFingerprint != serverCertificateFingerprint) {
+          host->alternateAddress.clear();
+          host->uuid.clear();
+        }
+        host->serverCertificateFingerprint = serverCertificateFingerprint;
+      }
       host->pairingState = PairingState::paired;
       host->reachability = HostReachability::online;
       if (state.hosts.loaded) {
@@ -3006,6 +3090,10 @@ namespace app {
       open_add_host_keypad(state, AddHostField::address);
       return;
     }
+    if (activatedItemId == "edit-ipv6-address") {
+      open_add_host_keypad(state, AddHostField::ipv6_address);
+      return;
+    }
     if (activatedItemId == "edit-port") {
       open_add_host_keypad(state, AddHostField::port);
       return;
@@ -3021,7 +3109,7 @@ namespace app {
         return;
       }
       state.addHostDraft.validationMessage.clear();
-      state.addHostDraft.connectionMessage = "Testing connection to " + normalizedAddress + (parsedPort == 0 ? std::string {} : ":" + std::to_string(parsedPort)) + "...";
+      state.addHostDraft.connectionMessage = "Testing connection to " + (parsedPort == 0 ? normalizedAddress : network::format_host_endpoint(normalizedAddress, parsedPort)) + "...";
       request_connection_test(state, normalizedAddress, parsedPort, update);
       return;
     }

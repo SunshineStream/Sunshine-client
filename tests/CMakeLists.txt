@@ -78,7 +78,7 @@ target_compile_definitions(${PROJECT_NAME}
         TOML_EXCEPTIONS=0
         TOML_ENABLE_WINDOWS_COMPAT=0)
 if(WIN32 OR MINGW OR CMAKE_HOST_WIN32)
-    target_link_libraries(${PROJECT_NAME} PRIVATE ws2_32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ws2_32 iphlpapi)
 endif()
 target_compile_options(${PROJECT_NAME}
         PRIVATE
