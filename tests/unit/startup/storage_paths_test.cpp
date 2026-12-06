@@ -98,12 +98,13 @@ TEST(StoragePathsTest, RepairsXboxDashboardMetadataInPlace) {
 
 #ifndef NXDK
   // The Xbox C++ runtime does not link std::filesystem, so check the timestamp on the host.
-  const auto titleMetadataTime = std::filesystem::last_write_time(titleMeta);
+  const std::filesystem::path titleMetaFile(titleMeta);
+  const auto titleMetadataTime = std::filesystem::last_write_time(titleMetaFile);
 #endif
   EXPECT_TRUE(startup::refresh_xbox_dashboard_metadata(titleRoot));
   EXPECT_EQ(readBytes(titleMeta), expectedTitle);
 #ifndef NXDK
-  EXPECT_EQ(std::filesystem::last_write_time(titleMeta), titleMetadataTime);
+  EXPECT_EQ(std::filesystem::last_write_time(titleMetaFile), titleMetadataTime);
 #endif
   test_support::remove_tree_if_present(titleRoot);
 }
