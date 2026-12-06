@@ -52,8 +52,6 @@ namespace {
     {"demo-cover-art-cache", u"Name=Demo Cover Art Cache\r\n"},
   }};  ///< Both builds use the same title ID.
 
-  std::mutex dashboardMetadataMutex;  ///< Serializes writes from the client and its workers.
-
   /**
    * @brief Write only when the installed dashboard file differs.
    * @param path Destination metadata or artwork file.
@@ -61,7 +59,9 @@ namespace {
    * @return True when the file already matches or was successfully updated.
    */
   bool write_dashboard_file(const std::string &path, std::string_view bytes) {
-    const std::lock_guard<std::mutex> lock(dashboardMetadataMutex);
+    // Startup and the save workers share this writer.
+    static std::mutex mutex;
+    const std::scoped_lock lock(mutex);
     if (auto *file = std::fopen(path.c_str(), "rb")) {
       std::string existing(bytes.size(), '\0');
       const bool matches = std::fread(existing.data(), 1, existing.size(), file) == bytes.size() &&
@@ -160,11 +160,11 @@ namespace startup {
     return success && listing.error.empty();
   }
 
-  void register_xbox_save_directory([[maybe_unused]] const std::string &directory) {
+  void register_xbox_save_directory([[maybe_unused]] std::string_view directory) {
 #ifdef NXDK
     const std::string root = title_scoped_storage_root();
     if (!root.empty() && !write_dashboard_save(root, directory)) {
-      logging::warn("storage", "Could not write Xbox dashboard metadata for " + directory);
+      logging::warn("storage", "Could not write Xbox dashboard metadata for " + std::string(directory));
     }
 #endif
   }

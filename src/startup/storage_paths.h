@@ -32,7 +32,7 @@ namespace startup {
    * @brief Register a newly created Sunshine save folder with the Xbox dashboard.
    * @param directory Existing save directory, potentially with a trailing separator.
    */
-  void register_xbox_save_directory(const std::string &directory);
+  void register_xbox_save_directory(std::string_view directory);
 
   /**
    * @brief Return the default storage path for a file or directory under Sunshine-managed storage.

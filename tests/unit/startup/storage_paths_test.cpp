@@ -6,7 +6,9 @@
 #include "src/startup/storage_paths.h"
 
 // standard includes
-#include <filesystem>
+#ifndef NXDK
+  #include <filesystem>
+#endif
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -51,19 +53,27 @@ TEST(StoragePathsTest, ResolvesScreenshotFoldersAndTrailingSeparators) {
  * @brief Backfill the dashboard names without changing files or adding empty saves.
  */
 TEST(StoragePathsTest, RepairsXboxDashboardMetadataInPlace) {
-  const std::filesystem::path titleRoot = test_support::scratch_path("dashboard-metadata-test");
-  const auto pairing = titleRoot / "pairing";
-  const auto screenshots = titleRoot / "screenshots";
-  const auto custom = titleRoot / "custom";
-  test_support::remove_tree_if_present(titleRoot.string());
-  ASSERT_TRUE(std::filesystem::create_directories(pairing));
-  ASSERT_TRUE(std::filesystem::create_directories(screenshots));
-  ASSERT_TRUE(std::filesystem::create_directories(custom));
-  std::ofstream(pairing / "uniqueid.dat", std::ios::binary) << "existing-id";
-  std::ofstream(pairing / "SaveMeta.xbx", std::ios::binary) << "\xff";
-  std::ofstream(titleRoot / "sunshine-config.toml", std::ios::binary) << "existing-settings";
+  using test_support::join_path;
 
-  const auto readBytes = [](const std::filesystem::path &path) {
+  const auto titleRoot = test_support::scratch_path("dashboard-metadata-test");
+  const auto pairing = join_path(titleRoot, "pairing");
+  const auto screenshots = join_path(titleRoot, "screenshots");
+  const auto custom = join_path(titleRoot, "custom");
+  const auto titleMeta = join_path(titleRoot, "TitleMeta.xbx");
+  const auto pairingMeta = join_path(pairing, "SaveMeta.xbx");
+  const auto pairingId = join_path(pairing, "uniqueid.dat");
+  const auto settings = join_path(titleRoot, "sunshine-config.toml");
+
+  test_support::remove_tree_if_present(titleRoot);
+  ASSERT_TRUE(test_support::create_directory(titleRoot));
+  ASSERT_TRUE(test_support::create_directory(pairing));
+  ASSERT_TRUE(test_support::create_directory(screenshots));
+  ASSERT_TRUE(test_support::create_directory(custom));
+  std::ofstream(pairingId, std::ios::binary) << "existing-id";
+  std::ofstream(pairingMeta, std::ios::binary) << "\xff";
+  std::ofstream(settings, std::ios::binary) << "existing-settings";
+
+  const auto readBytes = [](const std::string &path) {
     std::ifstream file(path, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(file), {});
   };
@@ -76,17 +86,24 @@ TEST(StoragePathsTest, RepairsXboxDashboardMetadataInPlace) {
     return bytes;
   };
 
-  EXPECT_TRUE(startup::refresh_xbox_dashboard_metadata(titleRoot.string()));
-  EXPECT_EQ(readBytes(titleRoot / "TitleMeta.xbx"), metadata("TitleName=Sunshine\r\n"));
-  EXPECT_EQ(readBytes(pairing / "SaveMeta.xbx"), metadata("Name=Pairing\r\n"));
-  EXPECT_EQ(readBytes(screenshots / "SaveMeta.xbx"), metadata("Name=Screenshots\r\n"));
-  EXPECT_EQ(readBytes(pairing / "uniqueid.dat"), "existing-id");
-  EXPECT_EQ(readBytes(titleRoot / "sunshine-config.toml"), "existing-settings");
-  EXPECT_FALSE(std::filesystem::exists(custom / "SaveMeta.xbx"));
-  EXPECT_FALSE(std::filesystem::exists(titleRoot / "cover-art-cache"));
+  const auto expectedTitle = metadata("TitleName=Sunshine\r\n");
+  ASSERT_TRUE(startup::refresh_xbox_dashboard_metadata(titleRoot));
+  EXPECT_EQ(readBytes(titleMeta), expectedTitle);
+  EXPECT_EQ(readBytes(pairingMeta), metadata("Name=Pairing\r\n"));
+  EXPECT_EQ(readBytes(join_path(screenshots, "SaveMeta.xbx")), metadata("Name=Screenshots\r\n"));
+  EXPECT_EQ(readBytes(pairingId), "existing-id");
+  EXPECT_EQ(readBytes(settings), "existing-settings");
+  EXPECT_FALSE(test_support::exists(join_path(custom, "SaveMeta.xbx")));
+  EXPECT_FALSE(test_support::exists(join_path(titleRoot, "cover-art-cache")));
 
-  const auto titleMetadataTime = std::filesystem::last_write_time(titleRoot / "TitleMeta.xbx");
-  EXPECT_TRUE(startup::refresh_xbox_dashboard_metadata(titleRoot.string()));
-  EXPECT_EQ(std::filesystem::last_write_time(titleRoot / "TitleMeta.xbx"), titleMetadataTime);
-  test_support::remove_tree_if_present(titleRoot.string());
+#ifndef NXDK
+  // The Xbox C++ runtime does not link std::filesystem, so check the timestamp on the host.
+  const auto titleMetadataTime = std::filesystem::last_write_time(titleMeta);
+#endif
+  EXPECT_TRUE(startup::refresh_xbox_dashboard_metadata(titleRoot));
+  EXPECT_EQ(readBytes(titleMeta), expectedTitle);
+#ifndef NXDK
+  EXPECT_EQ(std::filesystem::last_write_time(titleMeta), titleMetadataTime);
+#endif
+  test_support::remove_tree_if_present(titleRoot);
 }
