@@ -142,11 +142,14 @@ namespace startup {
 
     bool success = write_dashboard_text(platform::join_path(titleRoot, "TitleMeta.xbx"), u"TitleName=Sunshine\r\n");
 #ifdef NXDK
-    // The retail dashboard reads artwork in UDATA, while other dashboards use the staged copy beside the XBE.
-    std::size_t imageSize = 0;
-    if (auto *image = static_cast<char *>(SDL_LoadFile("D:\\TitleImage.xbx", &imageSize))) {
-      success = write_dashboard_file(platform::join_path(titleRoot, "TitleImage.xbx"), {image, imageSize}) && success;
-      SDL_free(image);
+    // A SaveImage.xbx in the title root supplies the shared icon for every save.
+    for (const char *fileName : {"TitleImage.xbx", "SaveImage.xbx"}) {
+      const auto sourcePath = platform::join_path("D:\\", fileName);
+      std::size_t imageSize = 0;
+      if (auto *image = static_cast<char *>(SDL_LoadFile(sourcePath.c_str(), &imageSize))) {
+        success = write_dashboard_file(platform::join_path(titleRoot, fileName), {image, imageSize}) && success;
+        SDL_free(image);
+      }
     }
 #endif
 

@@ -22,7 +22,7 @@ namespace startup {
   std::string title_scoped_storage_root();
 
   /**
-   * @brief Write dashboard metadata for the title and its existing Sunshine save folders.
+   * @brief Install bundled dashboard icons and write metadata for the title and its existing Sunshine save folders.
    * @param titleRoot Existing title ID directory within UDATA.
    * @return True when all applicable metadata was written or already up to date.
    */
