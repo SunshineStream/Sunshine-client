@@ -37,6 +37,7 @@
 #include "src/splash/splash_screen.h"
 #include "src/startup/host_storage.h"
 #include "src/startup/memory_stats.h"
+#include "src/startup/storage_paths.h"
 #include "src/startup/video_mode.h"
 #include "src/ui/shell_screen.h"
 
@@ -311,6 +312,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   logging::info("app", std::string("Initial screen: ") + app::to_string(clientState.shell.activeScreen));
   debug_print_startup_checkpoint("Runtime logging initialized");
 #ifdef NXDK
+  if (!startup::refresh_xbox_dashboard_metadata(startup::title_scoped_storage_root())) {
+    logging::warn("storage", "Could not refresh Xbox dashboard save metadata");
+  }
   const DWORD encoderSettings = XVideoGetEncoderSettings();
   debug_print_encoder_settings(encoderSettings);
 #else

@@ -122,6 +122,12 @@ namespace {
 
     do {
       const std::string entryName = findData.cFileName;
+  #ifdef NXDK
+      // The dashboard uses this file to label the cache folder.
+      if (entryName == "SaveMeta.xbx") {
+        continue;
+      }
+  #endif
       if (entryName == "." || entryName == "..") {
         continue;
       }
