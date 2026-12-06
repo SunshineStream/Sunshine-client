@@ -80,6 +80,39 @@ namespace {
     return std::fclose(file) == 0 && written;
   }
 
+#ifdef NXDK
+  /**
+   * @brief Install the dashboard icons from the running XBE's directory.
+   * @param titleRoot Destination title ID directory in UDATA.
+   * @return True when available artwork was installed and the temporary drive was released.
+   */
+  bool install_dashboard_artwork(const std::string &titleRoot) {
+    // Use a temporary alias because D: may still refer to a DVD during a hard-drive launch.
+    char drive = 'S';
+    for (; drive >= 'H'; --drive) {
+      if (!nxIsDriveMounted(drive) && nxMountCurrentXbeDirectory(drive)) {
+        break;
+      }
+    }
+    if (drive < 'H') {
+      return false;
+    }
+
+    bool success = true;
+    const std::string sourceRoot = std::string(1, drive) + ":\\";
+    // A SaveImage.xbx in the title root supplies the shared icon for every save.
+    for (const char *fileName : {"TitleImage.xbx", "SaveImage.xbx"}) {
+      const auto sourcePath = platform::join_path(sourceRoot, fileName);
+      std::size_t imageSize = 0;
+      if (auto *image = static_cast<char *>(SDL_LoadFile(sourcePath.c_str(), &imageSize))) {
+        success = write_dashboard_file(platform::join_path(titleRoot, fileName), {image, imageSize}) && success;
+        SDL_free(image);
+      }
+    }
+    return nxUnmountDrive(drive) && success;
+  }
+#endif
+
   /**
    * @brief Encode a dashboard metadata file as UTF-16LE with a byte-order mark.
    * @param path Destination TitleMeta.xbx or SaveMeta.xbx.
@@ -142,15 +175,7 @@ namespace startup {
 
     bool success = write_dashboard_text(platform::join_path(titleRoot, "TitleMeta.xbx"), u"TitleName=Sunshine\r\n");
 #ifdef NXDK
-    // A SaveImage.xbx in the title root supplies the shared icon for every save.
-    for (const char *fileName : {"TitleImage.xbx", "SaveImage.xbx"}) {
-      const auto sourcePath = platform::join_path("D:\\", fileName);
-      std::size_t imageSize = 0;
-      if (auto *image = static_cast<char *>(SDL_LoadFile(sourcePath.c_str(), &imageSize))) {
-        success = write_dashboard_file(platform::join_path(titleRoot, fileName), {image, imageSize}) && success;
-        SDL_free(image);
-      }
-    }
+    success = install_dashboard_artwork(titleRoot) && success;
 #endif
 
     const auto listing = platform::list_directories(titleRoot);

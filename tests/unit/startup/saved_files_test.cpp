@@ -57,6 +57,9 @@ namespace {
     void TearDown() override {
       test_support::remove_if_present(nestedCoverArtFilePath);
       test_support::remove_if_present(coverArtFilePath);
+#ifdef NXDK
+      test_support::remove_if_present(test_support::join_path(coverArtDirectory, "savemeta.xbx"));
+#endif
       test_support::remove_if_present(pairingKeyPath);
       test_support::remove_if_present(pairingCertificatePath);
       test_support::remove_if_present(pairingUniqueIdPath);
@@ -136,6 +139,29 @@ namespace {
     const startup::ListSavedFilesResult result = startup::list_saved_files(config);
     EXPECT_TRUE(result.files.empty());
   }
+
+#ifdef NXDK
+  /**
+   * @brief Keep a lowercase dashboard label out of the save catalog and preserve it during Factory Reset.
+   */
+  TEST_F(SavedFilesTest, PreservesDashboardMetadataDuringFactoryReset) {
+    const auto metadata = test_support::join_path(coverArtDirectory, "savemeta.xbx");
+    write_file_bytes(metadata, {0xff, 0xfe});
+    write_file_bytes(coverArtFilePath, {0x89, 0x50, 0x4e, 0x47});
+
+    const auto listed = startup::list_saved_files(config);
+    EXPECT_TRUE(listed.warnings.empty());
+    ASSERT_EQ(listed.files.size(), 1U);
+    EXPECT_EQ(listed.files.front().path, coverArtFilePath);
+
+    std::string error;
+    EXPECT_FALSE(startup::delete_saved_file(metadata, &error, config));
+    error.clear();
+    EXPECT_TRUE(startup::delete_all_saved_files(&error, config)) << error;
+    EXPECT_FALSE(test_support::exists(coverArtFilePath));
+    EXPECT_EQ(test_support::file_size(metadata), 2U);
+  }
+#endif
 
   /**
    * @brief Include nested art and list a file once when it has multiple configured uses.
