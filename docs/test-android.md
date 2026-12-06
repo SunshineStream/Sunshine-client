@@ -152,9 +152,10 @@ sync, and select `release` in **Build Variants**.
 
 ## Test with Sunshine
 
-1. In **Add Host**, enter the LAN IPv4 address of the computer running Sunshine. If Sunshine and
-   the Android Emulator run on the same computer, `10.0.2.2` reaches that computer's loopback
-   interface. [Android’s emulator networking guide](https://developer.android.com/studio/run/emulator-networking-address)
+1. On a phone or TV connected to the same LAN as Sunshine, verify that the host appears
+   automatically. To connect manually, enter the host's LAN IPv4 or IPv6 address in **Add Host**.
+   If Sunshine and the Android Emulator run on the same computer, `10.0.2.2` reaches that
+   computer's loopback interface. [Android’s emulator networking guide](https://developer.android.com/studio/run/emulator-networking-address)
 2. Pair with Sunshine and launch **Desktop**. Check video and audio, stop the stream, and confirm
    Sunshine returns to its app list.
 3. On hardware, test touch navigation on a phone and directional navigation and Back on a TV.

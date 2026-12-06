@@ -164,7 +164,10 @@ namespace {
     EXPECT_FALSE(app::contains_host_address(records, test_support::kTestIpv4Addresses[test_support::kIpLivingRoom], test_support::kTestPorts[test_support::kPortDefaultHost]));
   }
 
-  TEST(HostRecordsTest, MatchesHostEndpointsAgainstResolvedHttpAndHttpsPorts) {
+  /**
+   * @brief Match the saved HTTP endpoint even when a probe reported different transport ports.
+   */
+  TEST(HostRecordsTest, MatchesOnlyTheSavedHttpEndpoint) {
     app::HostRecord host {
       "Office PC",
       test_support::kTestIpv4Addresses[test_support::kIpOffice],
@@ -175,9 +178,67 @@ namespace {
     host.httpsPort = test_support::kTestPorts[test_support::kPortResolvedHttps];
 
     EXPECT_TRUE(app::host_matches_endpoint(host, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost]));
-    EXPECT_TRUE(app::host_matches_endpoint(host, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortResolvedHttp]));
-    EXPECT_TRUE(app::host_matches_endpoint(host, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortResolvedHttps]));
+    EXPECT_FALSE(app::host_matches_endpoint(host, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortResolvedHttp]));
+    EXPECT_FALSE(app::host_matches_endpoint(host, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortResolvedHttps]));
     EXPECT_FALSE(app::host_matches_endpoint(host, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortPairing]));
+    EXPECT_FALSE(app::host_matches_endpoint(host, test_support::kTestIpv4Addresses[test_support::kIpLivingRoom], host.port));
+
+    host.port = 0;
+    EXPECT_TRUE(app::host_matches_endpoint(host, host.address, app::DEFAULT_HOST_PORT));
+    EXPECT_TRUE(app::host_matches_endpoint(host, host.address, 0));
+  }
+
+  /** @brief Insert an unsaved paired host and replace its legacy record with the complete identity. */
+  TEST(HostRecordsTest, UpdatesSavedHostsWithTheCompletePairingIdentity) {
+    app::HostRecord host {"Office", "192.0.2.10", app::DEFAULT_HOST_PORT, app::PairingState::paired};
+    host.identity = {"office-instance", std::string(64, 'a'), "2001:db8::10"};
+    std::vector<app::HostRecord> records;
+    app::update_saved_host(records, host);
+    ASSERT_EQ(records.size(), 1U);
+    EXPECT_EQ(records.front().identity.certificateFingerprint, host.identity.certificateFingerprint);
+
+    records.front().port = 0;
+    records.front().identity = {};
+    app::update_saved_host(records, host);
+    const auto reloaded = app::parse_host_records(app::serialize_host_records(records));
+    ASSERT_TRUE(reloaded.errors.empty());
+    ASSERT_EQ(reloaded.records.size(), 1U);
+    EXPECT_EQ(reloaded.records.front().identity.certificateFingerprint, host.identity.certificateFingerprint);
+    EXPECT_EQ(reloaded.records.front().identity.uuid, host.identity.uuid);
+    EXPECT_EQ(reloaded.records.front().identity.alternateAddress, host.identity.alternateAddress);
+  }
+
+  /** @brief Persist explicitly entered addresses separately from the currently selected endpoint. */
+  TEST(HostRecordsTest, RoundTripsTheOriginalManualAddress) {
+    app::HostRecord host {"Archer", "192.0.2.10"};
+    host.registration.manualAddress = "192.0.2.20";
+    const auto reloaded = app::parse_host_records(app::serialize_host_records({host}));
+    ASSERT_TRUE(reloaded.errors.empty());
+    ASSERT_EQ(reloaded.records.size(), 1U);
+    EXPECT_EQ(reloaded.records.front().address, host.address);
+    EXPECT_EQ(reloaded.records.front().registration.manualAddress, host.registration.manualAddress);
+    EXPECT_EQ(reloaded.records.front().registration.source, app::HostSource::saved);
+  }
+
+  /** @brief Preserve a paired host, its scoped endpoint and its verified alternate across reloads. */
+  TEST(HostRecordsTest, RoundTripsPinnedDualStackHost) {
+    app::HostRecord host {"Office", app::normalize_host_address("[FE80:0:0:0::2%7]"), 37989, app::PairingState::paired};
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    host.identity.alternateAddress = "192.0.2.10";
+    host.identity.uuid = "office-instance";
+
+    ASSERT_EQ(host.address, "fe80::2%7");
+    const auto parsed = app::parse_host_records(app::serialize_host_records({host}));
+    ASSERT_TRUE(parsed.errors.empty());
+    ASSERT_EQ(parsed.records.size(), 1U);
+    EXPECT_EQ(parsed.records.front().address, host.address);
+    EXPECT_EQ(parsed.records.front().port, host.port);
+    EXPECT_EQ(parsed.records.front().identity.certificateFingerprint, host.identity.certificateFingerprint);
+    EXPECT_EQ(parsed.records.front().identity.alternateAddress, host.identity.alternateAddress);
+    EXPECT_EQ(parsed.records.front().identity.uuid, host.identity.uuid);
+    EXPECT_TRUE(app::normalize_host_address("2001:db8::1%7").empty());
+    EXPECT_TRUE(app::normalize_host_address("fe80::2%0").empty());
+    EXPECT_TRUE(app::normalize_host_address("fe80:::2").empty());
   }
 
   TEST(HostRecordsTest, ParsesPortOverridesAndFallsBackToTheDefaultPort) {

@@ -26,6 +26,7 @@ namespace {
     return serverInfo;
   }
 
+  /** @brief An early discovery result cannot advance the completion snapshot past a later saved-host probe. */
   TEST(HostProbeResultQueueTest, DrainsPublishedResultsBeforeTheRoundCompletes) {
     ui::HostProbeResultQueue queue {};
     ui::begin_host_probe_result_round(&queue, 3U);
@@ -35,12 +36,14 @@ namespace {
                                             test_support::kTestPorts[test_support::kPortDefaultHost],
                                             true,
                                             make_probe_server_info("Host A"),
+                                            "Discovered host",
                                           });
 
-    std::vector<ui::HostProbeResult> drainedResults = ui::drain_host_probe_results(&queue);
-    ASSERT_EQ(drainedResults.size(), 1U);
-    EXPECT_EQ(drainedResults.front().address, test_support::kTestIpv4Addresses[test_support::kIpHostGridA]);
-    EXPECT_TRUE(drainedResults.front().success);
+    const auto earlyBatch = ui::drain_host_probe_results(&queue);
+    ASSERT_EQ(earlyBatch.results.size(), 1U);
+    EXPECT_EQ(earlyBatch.results.front().discoveredName, "Discovered host");
+    EXPECT_TRUE(earlyBatch.results.front().success);
+    EXPECT_FALSE(earlyBatch.roundComplete);
     EXPECT_FALSE(ui::host_probe_result_round_complete(queue));
 
     ui::publish_host_probe_result(&queue, {
@@ -56,11 +59,17 @@ namespace {
                                             make_probe_server_info("Host C"),
                                           });
 
-    drainedResults = ui::drain_host_probe_results(&queue);
-    ASSERT_EQ(drainedResults.size(), 2U);
+    const auto finalBatch = ui::drain_host_probe_results(&queue);
+    ASSERT_EQ(finalBatch.results.size(), 2U);
+    EXPECT_EQ(finalBatch.results.front().address, test_support::kTestIpv4Addresses[test_support::kIpHostGridB]);
+    EXPECT_TRUE(finalBatch.results.front().discoveredName.empty());
+    EXPECT_FALSE(finalBatch.results.front().success);
+    EXPECT_FALSE(earlyBatch.roundComplete);
+    EXPECT_TRUE(finalBatch.roundComplete);
     EXPECT_TRUE(ui::host_probe_result_round_complete(queue));
   }
 
+  /** @brief Mark a drained batch complete after skipping a worker that will never publish. */
   TEST(HostProbeResultQueueTest, SkipsExpectedTargetsThatNeverLaunchAWorker) {
     ui::HostProbeResultQueue queue {};
     ui::begin_host_probe_result_round(&queue, 2U);
@@ -75,11 +84,13 @@ namespace {
                                             make_probe_server_info("Office PC"),
                                           });
 
-    const std::vector<ui::HostProbeResult> drainedResults = ui::drain_host_probe_results(&queue);
-    ASSERT_EQ(drainedResults.size(), 1U);
+    const auto batch = ui::drain_host_probe_results(&queue);
+    ASSERT_EQ(batch.results.size(), 1U);
+    EXPECT_TRUE(batch.roundComplete);
     EXPECT_TRUE(ui::host_probe_result_round_complete(queue));
   }
 
+  /** @brief Drain concurrent publications in one completed batch. */
   TEST(HostProbeResultQueueTest, AcceptsConcurrentProbePublications) {
     ui::HostProbeResultQueue queue {};
     const std::vector<std::string> addresses = {
@@ -106,11 +117,12 @@ namespace {
       worker.join();
     }
 
-    const std::vector<ui::HostProbeResult> drainedResults = ui::drain_host_probe_results(&queue);
-    ASSERT_EQ(drainedResults.size(), addresses.size());
+    const auto batch = ui::drain_host_probe_results(&queue);
+    ASSERT_EQ(batch.results.size(), addresses.size());
+    EXPECT_TRUE(batch.roundComplete);
     EXPECT_TRUE(ui::host_probe_result_round_complete(queue));
     for (const std::string &address : addresses) {
-      EXPECT_TRUE(std::any_of(drainedResults.begin(), drainedResults.end(), [&address](const ui::HostProbeResult &result) {
+      EXPECT_TRUE(std::any_of(batch.results.begin(), batch.results.end(), [&address](const ui::HostProbeResult &result) {
         return result.address == address;
       }));
     }

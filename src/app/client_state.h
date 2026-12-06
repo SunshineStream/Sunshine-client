@@ -140,8 +140,14 @@ namespace app {
    */
   enum class AddHostField {
     address,  ///< The host IPv4 address field.
+    ipv6_address,  ///< The host IPv6 literal field.
     port,  ///< The optional host port override field.
   };
+
+  inline constexpr std::string_view ADD_HOST_NUMERIC_KEYS = "1234567890";  ///< Shared IPv4 and port keypad labels.
+  inline constexpr std::string_view ADD_HOST_IPV6_KEYS = "1234567890abcdef:%.";  ///< IPv6 and numeric scope keypad labels.
+  inline constexpr std::size_t ADD_HOST_NUMERIC_COLUMNS = 3U;  ///< Columns used by the numeric keypad.
+  inline constexpr std::size_t ADD_HOST_IPV6_COLUMNS = 5U;  ///< Columns used by the IPv6 keypad.
 
   /**
    * @brief Controller selection state for the add-host keypad modal.
@@ -252,7 +258,7 @@ namespace app {
     std::size_t selectedToolbarButtonIndex = 0U;  ///< Zero-based selection inside the hosts toolbar.
     std::size_t selectedHostIndex = 0U;  ///< Zero-based selection inside the saved host list.
     std::size_t columnCount = 3U;  ///< Visible columns used for vertical navigation through hosts.
-    std::vector<HostRecord> items;  ///< Saved hosts currently tracked by the shell.
+    std::vector<HostRecord> items;  ///< Saved and temporary hosts currently shown by the shell.
     HostRecord active;  ///< Host snapshot kept for host-specific non-host screens after unloading the hosts page.
     bool activeLoaded = false;  ///< True when active contains a valid host snapshot.
     std::string selectedAddress;  ///< Last selected host address used to restore hosts-page selection after reload.
@@ -471,6 +477,7 @@ namespace app {
     int appId = 0;  ///< Expected running app; prevents quitting a different session.
     std::string appName;  ///< App label for progress and completion feedback.
     bool inProgress = false;  ///< True while the background quit request owns the progress dialog.
+    std::string serverCertificateFingerprint;  ///< Pin associated with the confirmed endpoint.
   };
 
   /**
@@ -607,21 +614,34 @@ namespace app {
   void replace_hosts(ClientState &state, std::vector<HostRecord> hosts, std::string statusMessage = {});
 
   /**
-   * @brief Add or refresh one auto-discovered host in the current host list.
-   *
-   * Discovery results are normalized to the same saved-host conventions used by
-   * manual host entry. When a matching host already exists, transient runtime
-   * fields such as reachability are refreshed without overwriting a custom saved
-   * name. When no host matches, a new host record is appended and marked dirty so
-   * it can be persisted.
+   * @brief Add or refresh a reachable discovery result and suppress aliases of saved hosts.
    *
    * @param state Mutable app state.
-   * @param displayName Discovered host name, or an empty string to use the default label.
-   * @param address Discovered IPv4 address.
+   * @param displayName Host name reported by server info, or the advertisement as a fallback.
+   * @param address Reachable numeric address.
    * @param port Discovered host HTTP port.
-   * @return true when persisted host metadata changed or a new host was added.
+   * @param uuid Server ID reported by the reachable endpoint. This does not establish trust.
+   * @param fingerprint TLS peer fingerprint used only to suppress duplicate tiles.
+   * @return The refreshed host, or null when the endpoint is already covered or invalid.
    */
-  bool merge_discovered_host(ClientState &state, std::string displayName, const std::string &address, uint16_t port);
+  HostRecord *merge_discovered_host(ClientState &state, std::string_view displayName, std::string_view address, uint16_t port, std::string_view uuid = {}, std::string_view fingerprint = {});
+
+  /** @brief Mark temporary hosts for revalidation before applying a complete discovery sweep. @param state Host browser state. */
+  void begin_discovery_refresh(ClientState &state);
+
+  /** @brief Remove temporary hosts with no successful endpoint in the sweep. @param state Host browser state. */
+  void finish_discovery_refresh(ClientState &state);
+
+  /**
+   * @brief Attach an authenticated endpoint to an unambiguous saved host.
+   * @param state Host list and selection state.
+   * @param address Numeric endpoint verified through HTTPS.
+   * @param port HTTP port for the verified endpoint.
+   * @param fingerprint SHA-256 fingerprint presented by the authenticated peer.
+   * @param uuid Instance ID returned by the authenticated endpoint.
+   * @return A host receiving the endpoint, or null when it must remain independent.
+   */
+  HostRecord *reconcile_verified_host_endpoint(ClientState &state, const std::string &address, uint16_t port, std::string_view fingerprint, std::string_view uuid = {});
 
   /**
    * @brief Replace the in-memory saved-file inventory shown on the settings page.
@@ -672,9 +692,10 @@ namespace app {
    * @param port Host port used for pairing.
    * @param success Whether the pairing attempt succeeded.
    * @param message User-visible status message.
+   * @param serverCertificateFingerprint Pin established by successful pairing.
    * @return True when the host list changed and should be persisted.
    */
-  bool apply_pairing_result(ClientState &state, const std::string &address, uint16_t port, bool success, std::string message);
+  bool apply_pairing_result(ClientState &state, const std::string &address, uint16_t port, bool success, std::string message, std::string_view serverCertificateFingerprint = {});
 
   /**
    * @brief Apply a fetched app list to a saved host.

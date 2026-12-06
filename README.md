@@ -56,7 +56,7 @@ when the device exposes them. Its Steam Controller 2 backport exposes digital tr
 accepts the controller's haptic output reports through the SDL effect API. TV remotes use
 directional navigation. A touch swipe moves focus, a tap chooses the focused item, and a hold
 opens its actions. Hold for at least a second to go back.
-To connect from these builds, enter the Sunshine PC's IPv4 address in **Add Host**.
+Select a discovered PC or enter its address in **Add Host**.
 
 On desktop, drag the window edges to resize or use the system maximize control. Menus reflow to
 fit the window, and streamed video keeps its aspect ratio. Press **F11** in the menus or
@@ -142,6 +142,23 @@ area above its options so changing values keeps the list in place. Dialogs conta
 actions. Number pads use compact centered columns. IPv4 entry has four
 sections with fixed periods: three digits advance automatically, and **White / Black** move
 between sections. A new digit replaces a section after switching to it; **X** deletes the last digit.
+Sunshine hosts on the same local network appear automatically in the host list. Allow local network
+access if your device asks. Use **Add Host** to enter an IPv4 address under **Host Address**. Set
+**Host Port** separately for a Sunshine instance using a custom HTTP port.
+
+The original Xbox client uses IPv4 for discovery and connections. Desktop, mobile and TV clients
+also support IPv6. Enter an IPv6 literal under **IPv6 Address** and include the client interface
+index for a link-local address, as in `fe80::20%4`. Set Sunshine's `address_family` to `both` on the host.
+
+Discovery uses the name configured in Sunshine and groups reachable addresses for the same instance
+and HTTP port into one tile. A discovered PC disappears when it stops responding. Pair it or save its
+address with **Add Host** to keep it in the list when it goes offline.
+
+A host paired with this client can be rediscovered at a different address or port using the server
+certificate saved during PIN pairing. Clients with IPv6 support can use a verified alternate address
+on a dual-stack LAN if the primary address stops responding. Select **Pair Again** under **Host
+Actions** to establish a certificate pin for an older pairing or to trust a replacement certificate.
+
 Connection, pairing and save actions appear after a host address has been entered. **Test Connection**
 shows a spinning progress indicator while contacting the PC, then keeps the result visible until dismissed.
 The app menu uses checkboxes for **Hide app** and **Set favorite**.

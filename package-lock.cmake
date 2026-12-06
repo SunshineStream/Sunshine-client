@@ -33,6 +33,16 @@ set(FFMPEG_VERSION 9.1)
 # renovate: datasource=github-tags depName=videolan/dav1d
 set(DAV1D_CLIENT_VERSION 1.5.5)
 
+# Header-only DNS-SD for Windows and Linux clients.
+# renovate: datasource=github-tags depName=mjansson/mdns versioning=semver
+set(MDNS_VERSION 1.4.3)
+sunshine_declare_source_package(mdns
+        NAME mdns
+        VERSION ${MDNS_VERSION}
+        GIT_REPOSITORY https://github.com/mjansson/mdns.git
+        GIT_TAG ${MDNS_VERSION}
+)
+
 # Lucide SVG icons
 # renovate: datasource=github-tags depName=lucide-icons/lucide
 set(LUCIDE_VERSION 1.82.0)

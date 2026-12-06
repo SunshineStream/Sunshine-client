@@ -164,24 +164,29 @@ namespace {
    * @brief Host operations appear after entry and disappear after the address is cleared.
    */
   TEST(ClientStateTest, HidesHostOperationsUntilAnAddressIsEntered) {
+#ifdef NXDK
+    constexpr std::size_t emptyMenuSize = 3U;
+#else
+    constexpr std::size_t emptyMenuSize = 4U;
+#endif
     app::ClientState state = app::create_initial_state();
     app::handle_command(state, input::UiCommand::activate);
-    ASSERT_EQ(state.menu.items().size(), 3U);
+    ASSERT_EQ(state.menu.items().size(), emptyMenuSize);
     EXPECT_FALSE(state.menu.select_item_by_id("test-connection"));
     EXPECT_FALSE(state.menu.select_item_by_id("start-pairing"));
     EXPECT_FALSE(state.menu.select_item_by_id("save-host"));
     state.addHostDraft.addressInput = " \t\n";
     app::handle_command(state, input::UiCommand::none);
-    EXPECT_EQ(state.menu.items().size(), 3U);
+    EXPECT_EQ(state.menu.items().size(), emptyMenuSize);
     state.addHostDraft.addressInput = test_support::kTestIpv4Addresses[test_support::kIpOffice];
     app::handle_command(state, input::UiCommand::none);
-    EXPECT_EQ(state.menu.items().size(), 6U);
+    EXPECT_EQ(state.menu.items().size(), emptyMenuSize + 3U);
     EXPECT_TRUE(state.menu.select_item_by_id("test-connection"));
     EXPECT_TRUE(state.menu.select_item_by_id("start-pairing"));
     EXPECT_TRUE(state.menu.select_item_by_id("save-host"));
     state.addHostDraft.addressInput.clear();
     const auto update = app::handle_command(state, input::UiCommand::activate);
-    EXPECT_EQ(state.menu.items().size(), 3U);
+    EXPECT_EQ(state.menu.items().size(), emptyMenuSize);
     EXPECT_FALSE(update.persistence.hostsChanged);
     EXPECT_FALSE(update.requests.connectionTestRequested);
     EXPECT_FALSE(update.requests.pairingRequested);
@@ -238,13 +243,17 @@ namespace {
     EXPECT_EQ(state.hosts.selectedHostIndex, 0U);
   }
 
-  TEST(ClientStateTest, MergeDiscoveredHostAddsANewReachableHostToTheGrid) {
+  /** @brief Populate the grid with a reachable PC without saving it or claiming it was entered manually. */
+  TEST(ClientStateTest, MergeDiscoveredHostAddsAnUnsavedReachableHostToTheGrid) {
     app::ClientState state = app::create_initial_state();
 
-    EXPECT_TRUE(app::merge_discovered_host(state, "Living Room PC", test_support::kTestIpv4Addresses[test_support::kIpLivingRoom], 0));
+    EXPECT_NE(app::merge_discovered_host(state, "Living Room PC", test_support::kTestIpv4Addresses[test_support::kIpLivingRoom], 0), nullptr);
 
     ASSERT_EQ(state.hosts.size(), 1U);
-    EXPECT_TRUE(state.hosts.dirty);
+    EXPECT_FALSE(state.hosts.dirty);
+    EXPECT_TRUE(state.hosts.front().is_discovery_only());
+    EXPECT_TRUE(state.hosts.front().registration.manualAddress.empty());
+    EXPECT_TRUE(app::serialize_host_records(state.hosts.items).empty());
     EXPECT_EQ(state.hosts.front().displayName, "Living Room PC");
     EXPECT_EQ(state.hosts.front().address, test_support::kTestIpv4Addresses[test_support::kIpLivingRoom]);
     EXPECT_EQ(state.hosts.front().reachability, app::HostReachability::online);
@@ -252,22 +261,179 @@ namespace {
     EXPECT_EQ(state.hosts.selectedHostIndex, 0U);
   }
 
-  TEST(ClientStateTest, MergeDiscoveredHostPrefersDiscoveredNamesOnlyForDefaultNamedHosts) {
-    app::ClientState state = app::create_initial_state();
-    app::replace_hosts(state, {
-                                {"Host 10.0.0.25", test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::not_paired, app::HostReachability::unknown},
-                              });
+  /** @brief Coalesce reachable addresses of one instance and expire only the temporary tiles. */
+  TEST(ClientStateTest, DiscoveryCoalescesAliasesAndRemovesUnreachableTemporaryHosts) {
+    auto state = app::create_initial_state();
+    app::replace_hosts(state, {{"Saved PC", "192.0.2.99", 0, app::PairingState::not_paired, app::HostReachability::offline}});
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", "192.0.2.10", app::DEFAULT_HOST_PORT, "instance"), nullptr);
+    EXPECT_EQ(app::merge_discovered_host(state, "Archer", "192.0.2.11", app::DEFAULT_HOST_PORT, "instance"), nullptr);
+    EXPECT_EQ(app::merge_discovered_host(state, "Archer", "fe80::10%4", app::DEFAULT_HOST_PORT, "instance"), nullptr);
+    ASSERT_NE(app::merge_discovered_host(state, "CLion", "192.0.2.10", 37989U, "instance"), nullptr);
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", "192.0.2.12", app::DEFAULT_HOST_PORT, "separate-instance"), nullptr);
+    ASSERT_EQ(state.hosts.size(), 4U);
 
-    EXPECT_TRUE(app::merge_discovered_host(state, "Office PC", test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost]));
+    app::begin_discovery_refresh(state);
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", "192.0.2.11", app::DEFAULT_HOST_PORT, "instance"), nullptr);
+    app::finish_discovery_refresh(state);
+    ASSERT_EQ(state.hosts.size(), 2U);
+    EXPECT_EQ(state.hosts.items[1].displayName, "Archer");
+    EXPECT_EQ(state.hosts.items[1].address, "192.0.2.11");
+    EXPECT_EQ(state.hosts.items[1].reachability, app::HostReachability::online);
+
+    app::begin_discovery_refresh(state);
+    app::finish_discovery_refresh(state);
     ASSERT_EQ(state.hosts.size(), 1U);
-    EXPECT_EQ(state.hosts.front().displayName, "Office PC");
-    EXPECT_EQ(state.hosts.front().reachability, app::HostReachability::online);
-
-    state.hosts.dirty = false;
-    state.hosts.front().displayName = "Custom Office";
-    EXPECT_FALSE(app::merge_discovered_host(state, "Discovered Office", test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost]));
-    EXPECT_EQ(state.hosts.front().displayName, "Custom Office");
+    EXPECT_EQ(state.hosts.front().displayName, "Saved PC");
     EXPECT_FALSE(state.hosts.dirty);
+  }
+
+  /** @brief Save a discovered host only after pairing and preserve the lack of manual entry through reload. */
+  TEST(ClientStateTest, PairingPromotesADiscoveredTileToASavedHost) {
+    auto state = app::create_initial_state();
+    const std::string address = "192.0.2.10";
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", address, app::DEFAULT_HOST_PORT, "archer"), nullptr);
+    ASSERT_TRUE(app::handle_command(state, input::UiCommand::activate).requests.pairingRequested);
+    ASSERT_TRUE(app::apply_pairing_result(state, address, app::DEFAULT_HOST_PORT, true, "Paired", std::string(64, 'a')));
+    ASSERT_TRUE(state.hosts.activeLoaded);
+    EXPECT_FALSE(state.hosts.active.is_discovery_only());
+    const auto reloaded = app::parse_host_records(app::serialize_host_records({state.hosts.active}));
+    ASSERT_EQ(reloaded.records.size(), 1U);
+    EXPECT_EQ(reloaded.records.front().pairingState, app::PairingState::paired);
+    EXPECT_TRUE(reloaded.records.front().registration.manualAddress.empty());
+  }
+
+  /** @brief Rediscovery keeps a single saved tile while the host denies the current client. */
+  TEST(ClientStateTest, DiscoverySuppressesAnAliasOfASavedHostWithPairingDisabled) {
+    auto state = app::create_initial_state();
+    app::HostRecord host {"Archer", "192.0.2.10", 0, app::PairingState::not_paired, app::HostReachability::online};
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    host.identity.uuid = "archer";
+    app::replace_hosts(state, {host});
+    const std::string newAddress = "fe80::20%4";
+
+    // A temporary tile from a prior HTTP-only probe has no certificate proof yet.
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", newAddress, app::DEFAULT_HOST_PORT, host.identity.uuid), nullptr);
+    app::begin_discovery_refresh(state);
+    EXPECT_EQ(app::merge_discovered_host(state, "Archer", newAddress, app::DEFAULT_HOST_PORT, host.identity.uuid, host.identity.certificateFingerprint), nullptr);
+    app::finish_discovery_refresh(state);
+
+    ASSERT_EQ(state.hosts.size(), 1U);
+    EXPECT_EQ(state.hosts.front().pairingState, app::PairingState::not_paired);
+    EXPECT_EQ(state.hosts.front().address, host.address);
+    EXPECT_TRUE(state.hosts.front().identity.alternateAddress.empty());
+    EXPECT_EQ(state.hosts.front().identity.certificateFingerprint, host.identity.certificateFingerprint);
+    EXPECT_FALSE(state.hosts.dirty);
+
+    // Once the client is authorized again, the verified route attaches to the same tile.
+    const auto *restored = app::reconcile_verified_host_endpoint(state, newAddress, app::DEFAULT_HOST_PORT, host.identity.certificateFingerprint, host.identity.uuid);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->identity.alternateAddress, newAddress);
+    EXPECT_EQ(state.hosts.size(), 1U);
+  }
+
+  /** @brief Keep separate instances visible when their certificate, server ID or HTTP port differs. */
+  TEST(ClientStateTest, DiscoveryKeepsDistinctInstancesSeparateFromASavedHostWithPairingDisabled) {
+    auto state = app::create_initial_state();
+    app::HostRecord host {"Archer", "192.0.2.10", 0, app::PairingState::not_paired, app::HostReachability::online};
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    host.identity.uuid = "archer";
+    app::replace_hosts(state, {host});
+
+    EXPECT_NE(app::merge_discovered_host(state, "Archer", "192.0.2.11", app::DEFAULT_HOST_PORT, host.identity.uuid, std::string(64, 'b')), nullptr);
+    EXPECT_NE(app::merge_discovered_host(state, "Other PC", "192.0.2.12", app::DEFAULT_HOST_PORT, "other-instance", host.identity.certificateFingerprint), nullptr);
+    EXPECT_NE(app::merge_discovered_host(state, "CLion", host.address, 37989U, host.identity.uuid, host.identity.certificateFingerprint), nullptr);
+    EXPECT_EQ(state.hosts.size(), 4U);
+    EXPECT_FALSE(state.hosts.dirty);
+  }
+
+  /**
+   * @brief Merge advertisements into their own saved instances despite stale probe ports.
+   */
+  TEST(ClientStateTest, DiscoveryKeepsPairedInstancesOnTheSameAddressSeparate) {
+    auto state = app::create_initial_state();
+    const std::string address = test_support::kTestIpv4Addresses[test_support::kIpOffice];
+    app::replace_hosts(state, {
+                                {"CLion", address, 37989, app::PairingState::paired, app::HostReachability::offline},
+                                {"Archer", address, 0, app::PairingState::paired, app::HostReachability::offline},
+                              });
+    state.hosts.items[0].resolvedHttpPort = app::DEFAULT_HOST_PORT;
+    state.hosts.items[1].httpsPort = 37989;
+
+    EXPECT_EQ(app::merge_discovered_host(state, "Archer", address, app::DEFAULT_HOST_PORT), nullptr);
+    ASSERT_EQ(state.hosts.size(), 2U);
+    EXPECT_EQ(state.hosts.items[0].displayName, "CLion");
+    EXPECT_EQ(state.hosts.items[0].reachability, app::HostReachability::offline);
+    EXPECT_EQ(state.hosts.items[1].displayName, "Archer");
+    EXPECT_EQ(state.hosts.items[1].reachability, app::HostReachability::offline);
+
+    EXPECT_EQ(app::merge_discovered_host(state, "CLion", address, 37989), nullptr);
+    EXPECT_EQ(state.hosts.size(), 2U);
+    EXPECT_EQ(state.hosts.items[0].reachability, app::HostReachability::offline);
+    EXPECT_EQ(state.hosts.items[0].pairingState, app::PairingState::paired);
+    EXPECT_EQ(state.hosts.items[1].pairingState, app::PairingState::paired);
+  }
+
+  /** @brief Move a paired record after its certificate is verified at a new IP address and port. */
+  TEST(ClientStateTest, VerifiedHostMovesWithoutLosingItsPairing) {
+    auto state = app::create_initial_state();
+    app::HostRecord host {"CLion", "192.0.2.10", 37989, app::PairingState::paired, app::HostReachability::offline};
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    host.identity.uuid = "instance-clion";
+    app::replace_hosts(state, {host});
+
+    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, std::string(64, 'b'), host.identity.uuid), nullptr);
+    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, host.identity.certificateFingerprint, "another-instance"), nullptr);
+
+    const auto *moved = app::reconcile_verified_host_endpoint(state, "192.0.2.11", 48989, host.identity.certificateFingerprint, host.identity.uuid);
+    ASSERT_NE(moved, nullptr);
+    EXPECT_EQ(moved->address, "192.0.2.11");
+    EXPECT_EQ(moved->port, 48989);
+    EXPECT_EQ(moved->displayName, "CLion");
+    EXPECT_EQ(moved->pairingState, app::PairingState::paired);
+    EXPECT_EQ(state.hosts.size(), 1U);
+    EXPECT_TRUE(state.hosts.dirty);
+  }
+
+  /** @brief Match a verified IPv6 alternate across case variants and retain the IPv4 endpoint. */
+  TEST(ClientStateTest, VerifiedDualStackHostKeepsOneTileAndCanSwitchAddresses) {
+    auto state = app::create_initial_state();
+    app::HostRecord host {"Archer", "192.0.2.10", 0, app::PairingState::paired, app::HostReachability::online};
+    host.identity.certificateFingerprint = std::string(64, 'a');
+    app::replace_hosts(state, {host});
+
+    const auto *withAlternate = app::reconcile_verified_host_endpoint(state, "fe80::20%4", app::DEFAULT_HOST_PORT, host.identity.certificateFingerprint);
+    ASSERT_NE(withAlternate, nullptr);
+    EXPECT_EQ(withAlternate->address, host.address);
+    EXPECT_EQ(withAlternate->identity.alternateAddress, "fe80::20%4");
+    EXPECT_EQ(app::merge_discovered_host(state, "Archer", "FE80::20%4", app::DEFAULT_HOST_PORT), nullptr);
+    state.hosts.front().reachability = app::HostReachability::offline;
+    const auto *promoted = app::reconcile_verified_host_endpoint(state, "fe80::20%4", app::DEFAULT_HOST_PORT, host.identity.certificateFingerprint);
+    ASSERT_NE(promoted, nullptr);
+    EXPECT_EQ(promoted->address, "fe80::20%4");
+    EXPECT_EQ(promoted->identity.alternateAddress, host.address);
+    state.hosts.dirty = false;
+    const auto *sameFamily = app::reconcile_verified_host_endpoint(state, "2001:db8::20", app::DEFAULT_HOST_PORT, host.identity.certificateFingerprint);
+    ASSERT_NE(sameFamily, nullptr);
+    EXPECT_EQ(sameFamily->address, "fe80::20%4");
+    EXPECT_EQ(sameFamily->identity.alternateAddress, host.address);
+    EXPECT_FALSE(state.hosts.dirty);
+    EXPECT_EQ(state.hosts.size(), 1U);
+  }
+
+  /** @brief A certificate shared by multiple saved instances cannot move either record automatically. */
+  TEST(ClientStateTest, SharedHostCertificateDoesNotMergeSavedInstances) {
+    auto state = app::create_initial_state();
+    app::HostRecord primary {"Archer", "192.0.2.10", 0, app::PairingState::paired, app::HostReachability::offline};
+    primary.identity.certificateFingerprint = std::string(64, 'a');
+    auto secondary = primary;
+    secondary.displayName = "CLion";
+    secondary.port = 37989;
+    app::replace_hosts(state, {primary, secondary});
+
+    EXPECT_EQ(app::reconcile_verified_host_endpoint(state, "192.0.2.11", 38989, primary.identity.certificateFingerprint), nullptr);
+    ASSERT_EQ(state.hosts.size(), 2U);
+    EXPECT_EQ(state.hosts.items[0].address, primary.address);
+    EXPECT_EQ(state.hosts.items[1].port, secondary.port);
   }
 
   TEST(ClientStateTest, HostsToolbarCanOpenSettingsAndAddHost) {
@@ -376,6 +542,27 @@ namespace {
     EXPECT_EQ(state.hosts.selectedHostIndex, 0U);
   }
 
+  /** @brief Make an already discovered tile persistent when the user explicitly saves its address. */
+  TEST(ClientStateTest, SavingADiscoveredAddressPromotesTheExistingTile) {
+    auto state = app::create_initial_state();
+    const std::string address = "192.0.2.10";
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", address, app::DEFAULT_HOST_PORT, "archer"), nullptr);
+    state.hosts.focusArea = app::HostsFocusArea::toolbar;
+    state.hosts.selectedToolbarButtonIndex = 2U;
+    app::handle_command(state, input::UiCommand::activate);
+    ASSERT_EQ(state.shell.activeScreen, app::ScreenId::add_host);
+    state.addHostDraft.addressInput = address;
+    app::handle_command(state, input::UiCommand::none);
+    ASSERT_TRUE(state.menu.select_item_by_id("save-host"));
+    const auto update = app::handle_command(state, input::UiCommand::activate);
+
+    EXPECT_TRUE(update.persistence.hostsChanged);
+    ASSERT_EQ(state.hosts.size(), 1U);
+    EXPECT_EQ(state.hosts.front().displayName, "Archer");
+    EXPECT_FALSE(state.hosts.front().is_discovery_only());
+    EXPECT_EQ(state.hosts.front().registration.manualAddress, address);
+  }
+
   /**
    * @brief Keep duplicate validation and cancellation available after form actions appear.
    */
@@ -436,7 +623,8 @@ namespace {
     EXPECT_TRUE(state.hosts.activeLoaded);
   }
 
-  TEST(ClientStateTest, SelectingAnUnpairedHostPrefersTheResolvedHttpPortForPairing) {
+  /** @brief Pair with the saved endpoint even when a previous probe reported another port. */
+  TEST(ClientStateTest, SelectingAnUnpairedHostUsesTheSavedHttpPortForPairing) {
     app::ClientState state = app::create_initial_state();
     app::replace_hosts(state, {
                                 {"Living Room PC", test_support::kTestIpv4Addresses[test_support::kIpLivingRoom], 0, app::PairingState::not_paired},
@@ -447,8 +635,8 @@ namespace {
     const app::AppUpdate update = app::handle_command(state, input::UiCommand::activate);
 
     EXPECT_TRUE(update.requests.pairingRequested);
-    EXPECT_EQ(update.requests.pairingPort, test_support::kTestPorts[test_support::kPortResolvedHttp]);
-    EXPECT_EQ(state.pairingDraft.targetPort, test_support::kTestPorts[test_support::kPortResolvedHttp]);
+    EXPECT_EQ(update.requests.pairingPort, app::DEFAULT_HOST_PORT);
+    EXPECT_EQ(state.pairingDraft.targetPort, app::DEFAULT_HOST_PORT);
   }
 
   TEST(ClientStateTest, SelectingAnOfflineUnpairedHostDoesNotOpenThePairingScreen) {
@@ -464,6 +652,47 @@ namespace {
     EXPECT_FALSE(update.requests.pairingRequested);
     EXPECT_EQ(state.shell.activeScreen, app::ScreenId::hosts);
     EXPECT_EQ(state.shell.statusMessage, "Host is offline. Bring it online before pairing.");
+  }
+
+  /** @brief Retry an offline pinned host and replace its saved identity after successful PIN pairing. */
+  TEST(ClientStateTest, PairAgainReplacesAnOfflineHostsSavedCertificate) {
+    app::HostRecord host {"CLion", "192.0.2.10", 37989, app::PairingState::paired, app::HostReachability::offline};
+    host.identity = {"previous-instance", std::string(64, 'a'), "2001:db8::10"};
+    app::HostRecord sibling {"Archer", host.address, 0, app::PairingState::paired, app::HostReachability::online};
+    sibling.identity.certificateFingerprint = std::string(64, 'b');
+    auto saved = app::parse_host_records(app::serialize_host_records({host, sibling}));
+    ASSERT_TRUE(saved.errors.empty());
+
+    auto state = app::create_initial_state();
+    app::replace_hosts(state, saved.records);
+    state.hosts.front().reachability = app::HostReachability::offline;
+    app::handle_command(state, input::UiCommand::move_down);
+    app::handle_command(state, input::UiCommand::open_context_menu);
+    ASSERT_EQ(state.modal.id, app::ModalId::host_actions);
+    app::handle_command(state, input::UiCommand::move_up);
+    const auto update = app::handle_command(state, input::UiCommand::activate);
+
+    ASSERT_TRUE(update.requests.pairingRequested);
+    EXPECT_EQ(update.requests.pairingAddress, host.address);
+    EXPECT_EQ(update.requests.pairingPort, host.port);
+    EXPECT_TRUE(app::is_valid_pairing_pin(update.requests.pairingPin));
+    EXPECT_EQ(state.shell.activeScreen, app::ScreenId::pair_host);
+    EXPECT_FALSE(state.hosts.loaded);
+    ASSERT_TRUE(state.hosts.activeLoaded);
+
+    const std::string replacementFingerprint(64, 'c');
+    ASSERT_TRUE(app::apply_pairing_result(state, host.address, host.port, true, "Paired successfully", replacementFingerprint));
+    EXPECT_EQ(state.shell.activeScreen, app::ScreenId::hosts);
+    ASSERT_FALSE(state.hosts.loaded);
+    ASSERT_TRUE(state.hosts.activeLoaded);
+    app::update_saved_host(saved.records, state.hosts.active);
+    const auto reloaded = app::parse_host_records(app::serialize_host_records(saved.records));
+    ASSERT_TRUE(reloaded.errors.empty());
+    ASSERT_EQ(reloaded.records.size(), 2U);
+    EXPECT_EQ(reloaded.records[0].identity.certificateFingerprint, replacementFingerprint);
+    EXPECT_TRUE(reloaded.records[0].identity.uuid.empty());
+    EXPECT_TRUE(reloaded.records[0].identity.alternateAddress.empty());
+    EXPECT_EQ(reloaded.records[1].identity.certificateFingerprint, sibling.identity.certificateFingerprint);
   }
 
   TEST(ClientStateTest, BackingOutOfThePairingScreenRequestsPairingCancellation) {
@@ -621,7 +850,8 @@ namespace {
     EXPECT_TRUE(state.shell.statusMessage.empty());
   }
 
-  TEST(ClientStateTest, AppliesFetchedAppListsWhenBackgroundTasksReportTheResolvedHttpPort) {
+  /** @brief An app-list result cannot apply to another instance with a matching advertised port. */
+  TEST(ClientStateTest, AppliesFetchedAppListsBySavedHttpPort) {
     app::ClientState state = app::create_initial_state();
     app::replace_hosts(state, {
                                 {"Office PC", test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online},
@@ -630,9 +860,12 @@ namespace {
     state.hosts.front().resolvedHttpPort = test_support::kTestPorts[test_support::kPortResolvedHttp];
     ASSERT_TRUE(app::begin_selected_host_app_browse(state, false));
 
-    app::apply_app_list_result(state, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortResolvedHttp], {
-                                                                                                                                                              {"Steam", 101, true, false, false, "steam-cover", true, false},
-                                                                                                                                                            },
+    app::apply_app_list_result(state, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortResolvedHttp], {{"Other instance", 102}}, 0xBEEFU, true, "Loaded 1 app(s)");
+    EXPECT_TRUE(state.hosts.active.apps.empty());
+
+    app::apply_app_list_result(state, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost], {
+                                                                                                                                                             {"Steam", 101, true, false, false, "steam-cover", true, false},
+                                                                                                                                                           },
                                0xBEEFU,
                                true,
                                "Loaded 1 app(s)");
@@ -643,7 +876,8 @@ namespace {
     EXPECT_TRUE(state.shell.statusMessage.empty());
   }
 
-  TEST(ClientStateTest, MarksCoverArtCachedWhenBackgroundTasksReportTheResolvedHttpsPort) {
+  /** @brief Associate artwork downloads with the saved HTTP endpoint of the app library. */
+  TEST(ClientStateTest, MarksCoverArtCachedBySavedHttpPort) {
     app::ClientState state = app::create_initial_state();
     app::replace_hosts(state, {
                                 {"Office PC", test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online},
@@ -656,6 +890,8 @@ namespace {
     };
 
     app::mark_cover_art_cached(state, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortResolvedHttps], 101);
+    EXPECT_FALSE(state.hosts.active.apps.front().boxArtCached);
+    app::mark_cover_art_cached(state, test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost], 101);
 
     ASSERT_EQ(state.hosts.active.apps.size(), 1U);
     EXPECT_TRUE(state.hosts.active.apps.front().boxArtCached);
@@ -1254,7 +1490,7 @@ namespace {
 
     app::AppUpdate update = app::handle_command(state, input::UiCommand::activate);
     EXPECT_FALSE(update.requests.pairingRequested);
-    EXPECT_EQ(state.addHostDraft.validationMessage, "Enter a valid IPv4 host address");
+    EXPECT_EQ(state.addHostDraft.validationMessage, "Enter a valid IP address");
 
     state.addHostDraft.addressInput = test_support::kTestIpv4Addresses[test_support::kIpLivingRoom];
     state.addHostDraft.portInput = "48000";
@@ -1267,6 +1503,68 @@ namespace {
     EXPECT_EQ(state.shell.activeScreen, app::ScreenId::pair_host);
     EXPECT_TRUE(state.hosts.activeLoaded);
   }
+
+  /** @brief An invalid port blocks endpoint actions while Cancel still discards the draft. */
+  TEST(ClientStateTest, AddHostRejectsInvalidPortsForEndpointActionsAndAllowsCancel) {
+    auto state = app::create_initial_state();
+    app::handle_command(state, input::UiCommand::activate);
+    ASSERT_EQ(state.shell.activeScreen, app::ScreenId::add_host);
+    state.addHostDraft.addressInput = test_support::kTestIpv4Addresses[test_support::kIpLivingRoom];
+    state.addHostDraft.portInput = "65536";
+    app::handle_command(state, input::UiCommand::none);
+
+    for (const auto action : {"test-connection", "save-host", "start-pairing"}) {
+      SCOPED_TRACE(action);
+      ASSERT_TRUE(state.menu.select_item_by_id(action));
+      state.addHostDraft.validationMessage.clear();
+      const auto update = app::handle_command(state, input::UiCommand::activate);
+      EXPECT_EQ(state.addHostDraft.validationMessage, "Enter a valid host port");
+      EXPECT_FALSE(update.requests.connectionTestRequested);
+      EXPECT_FALSE(update.requests.pairingRequested);
+      EXPECT_FALSE(update.persistence.hostsChanged);
+      EXPECT_EQ(state.shell.activeScreen, app::ScreenId::add_host);
+    }
+
+    ASSERT_TRUE(state.menu.select_item_by_id("cancel-add-host"));
+    app::handle_command(state, input::UiCommand::activate);
+    EXPECT_EQ(state.shell.activeScreen, app::ScreenId::hosts);
+    EXPECT_TRUE(state.addHostDraft.validationMessage.empty());
+    EXPECT_TRUE(state.hosts.empty());
+  }
+
+#ifdef NXDK
+  /** @brief Keep IPv6 entry out of the original Xbox Add Host screen. */
+  TEST(ClientStateTest, AddHostOmitsIpv6EntryOnXbox) {
+    auto state = app::create_initial_state();
+    app::handle_command(state, input::UiCommand::activate);
+    ASSERT_EQ(state.shell.activeScreen, app::ScreenId::add_host);
+    EXPECT_FALSE(state.menu.select_item_by_id("edit-ipv6-address"));
+    ASSERT_NE(state.menu.selected_item(), nullptr);
+    ASSERT_EQ(state.menu.selected_item()->id, "edit-address");
+    app::handle_command(state, input::UiCommand::activate);
+    EXPECT_TRUE(state.addHostDraft.keypad.visible);
+    EXPECT_EQ(state.addHostDraft.activeField, app::AddHostField::address);
+  }
+#else
+  /** @brief Accept a scoped IPv6 literal from the manual keypad and retain the custom pairing port. */
+  TEST(ClientStateTest, ManualIpv6EntryRetainsScopeAndPairingPort) {
+    auto state = app::create_initial_state();
+    app::handle_command(state, input::UiCommand::activate);
+    ASSERT_TRUE(state.menu.select_item_by_id("edit-ipv6-address"));
+    app::handle_command(state, input::UiCommand::activate);
+    ASSERT_EQ(state.addHostDraft.activeField, app::AddHostField::ipv6_address);
+    state.addHostDraft.keypad.stagedInput = "FE80::20%4";
+    app::handle_command(state, input::UiCommand::confirm);
+    state.addHostDraft.portInput = "37989";
+    app::handle_command(state, input::UiCommand::none);
+    ASSERT_TRUE(state.menu.select_item_by_id("start-pairing"));
+    const auto update = app::handle_command(state, input::UiCommand::activate);
+
+    EXPECT_TRUE(update.requests.pairingRequested);
+    EXPECT_EQ(update.requests.pairingAddress, "fe80::20%4");
+    EXPECT_EQ(update.requests.pairingPort, 37989);
+  }
+#endif
 
   /**
    * @brief Show connection progress from a host context menu and retain the result until dismissed.

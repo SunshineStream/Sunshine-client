@@ -185,7 +185,7 @@ namespace {
       return state.addHostDraft.keypad.stagedInput.empty() && state.addHostDraft.activeField == app::AddHostField::port ? "default (47989)" : state.addHostDraft.keypad.stagedInput;
     }
 
-    if (state.addHostDraft.activeField == app::AddHostField::address) {
+    if (state.addHostDraft.activeField != app::AddHostField::port) {
       return state.addHostDraft.addressInput;
     }
     if (state.addHostDraft.portInput.empty()) {
@@ -225,13 +225,13 @@ namespace {
    * @return Digit keys with their focus state.
    */
   std::vector<ui::ShellModalButton> keypad_buttons(const app::ClientState &state) {
-    const std::vector<std::string> labels {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
+    const auto labels = state.addHostDraft.activeField == app::AddHostField::ipv6_address ? app::ADD_HOST_IPV6_KEYS : app::ADD_HOST_NUMERIC_KEYS;
 
     std::vector<ui::ShellModalButton> buttons;
     buttons.reserve(labels.size());
     for (std::size_t index = 0; index < labels.size(); ++index) {
       buttons.emplace_back(ui::ShellModalButton {
-        labels[index],
+        std::string(1, labels[index]),
         true,
         state.addHostDraft.keypad.visible && index == state.addHostDraft.keypad.selectedButtonIndex,
       });
@@ -249,6 +249,9 @@ namespace {
   std::vector<std::string> keypad_modal_lines(const app::ClientState &state) {
     if (!state.addHostDraft.validationMessage.empty()) {
       return {state.addHostDraft.validationMessage};
+    }
+    if (state.addHostDraft.activeField == app::AddHostField::ipv6_address) {
+      return {"For link-local addresses, enter the interface index after %."};
     }
     return {state.addHostDraft.activeField == app::AddHostField::address ? "Enter your PC's IPv4 address. Three digits advance automatically." : "Enter a custom port, or leave empty for 47989."};
   }
@@ -426,6 +429,7 @@ namespace {
       IconEntry {"settings-category:storage", "icons\\save.svg"},
       IconEntry {"settings-category:reset", "icons\\rotate-ccw.svg"},
       IconEntry {"edit-address", "icons\\network.svg"},
+      IconEntry {"edit-ipv6-address", "icons\\network.svg"},
       IconEntry {"edit-port", "icons\\hash.svg"},
       IconEntry {"test-connection", "icons\\activity.svg"},
       IconEntry {"start-pairing", "icons\\key-round.svg"},
@@ -514,12 +518,18 @@ namespace {
 
   void fill_host_actions_modal_view(const app::ClientState &state, ui::ShellViewModel *viewModel) {
     viewModel->modal.title = "Host Actions";
+    const auto *host = app::selected_host(state);
     viewModel->modal.actions = {
       {"view-all-apps", "View all apps", true, state.modal.selectedActionIndex == 0U, false},
       {"test-connection", "Test Network Connection", true, state.modal.selectedActionIndex == 1U, false},
-      {"delete-host", "Delete PC", true, state.modal.selectedActionIndex == 2U, false},
-      {"view-host-details", "View Details", true, state.modal.selectedActionIndex == 3U, false},
     };
+    if (host != nullptr && !host->is_discovery_only()) {
+      viewModel->modal.actions.push_back({"delete-host", "Delete PC", true, state.modal.selectedActionIndex == 2U, false});
+    }
+    viewModel->modal.actions.push_back({"view-host-details", "View Details", true, state.modal.selectedActionIndex == viewModel->modal.actions.size(), false});
+    if (host != nullptr && host->pairingState == app::PairingState::paired) {
+      viewModel->modal.actions.push_back({"pair-again", "Pair Again", true, state.modal.selectedActionIndex == 4U, false});
+    }
   }
 
   void fill_host_details_modal_view(const app::ClientState &state, ui::ShellViewModel *viewModel) {
@@ -540,16 +550,19 @@ namespace {
       "Name: " + host->displayName,
       std::string("State: ") + reachabilityLabel,
       std::string("Active Address: ") + (host->activeAddress.empty() ? "NULL" : host->activeAddress),
-      std::string("UUID: ") + (host->uuid.empty() ? "NULL" : host->uuid),
+      std::string("UUID: ") + (host->identity.uuid.empty() ? "NULL" : host->identity.uuid),
       std::string("Local Address: ") + (host->localAddress.empty() ? "NULL" : host->localAddress),
       std::string("Remote Address: ") + (host->remoteAddress.empty() ? "NULL" : host->remoteAddress),
       std::string("IPv6 Address: ") + (host->ipv6Address.empty() ? "NULL" : host->ipv6Address),
-      std::string("Manual Address: ") + (host->manualAddress.empty() ? host->address : host->manualAddress),
+      std::string("Manual Address: ") + (host->registration.manualAddress.empty() ? "NULL" : host->registration.manualAddress),
       std::string("MAC Address: ") + (host->macAddress.empty() ? "NULL" : host->macAddress),
       std::string("Pair State: ") + (host->pairingState == app::PairingState::paired ? "PAIRED" : "NOT_PAIRED"),
       "Running Game ID: " + std::to_string(host->runningGameId),
       "HTTPS Port: " + std::to_string(app::effective_host_port(host->httpsPort)),
     };
+    if (!host->identity.alternateAddress.empty()) {
+      viewModel->modal.lines.push_back("Alternate address: " + host->identity.alternateAddress);
+    }
   }
 
   /**
@@ -1082,8 +1095,8 @@ namespace ui {
     viewModel.overlay.visible = state.shell.overlayVisible;
     viewModel.overlay.title = "Diagnostics";
     viewModel.keypad.visible = state.shell.activeScreen == app::ScreenId::add_host && state.addHostDraft.keypad.visible;
-    viewModel.keypad.title = state.addHostDraft.activeField == app::AddHostField::address ? "Address Keypad" : "Port Keypad";
-    viewModel.keypad.columnCount = 3U;
+    viewModel.keypad.title = state.addHostDraft.activeField == app::AddHostField::port ? "Port Keypad" : "Address Keypad";
+    viewModel.keypad.columnCount = state.addHostDraft.activeField == app::AddHostField::ipv6_address ? app::ADD_HOST_IPV6_COLUMNS : app::ADD_HOST_NUMERIC_COLUMNS;
 
     if (viewModel.keypad.visible) {
       viewModel.keypad.lines = keypad_modal_lines(state);

@@ -20,7 +20,12 @@
 // local includes
 #include "src/app/host_records.h"
 #include "src/logging/logger.h"
+#include "src/network/host_address.h"
 #include "src/network/runtime_network.h"
+
+#ifdef SUNSHINE_NATIVE_CLIENT
+  #include "src/network/native_host_discovery.h"
+#endif
 
 #ifdef NXDK
   // nxdk includes
@@ -75,13 +80,13 @@ namespace {
   /**
    * @brief Format one host endpoint for discovery diagnostics.
    *
-   * @param address Canonical IPv4 address for the host.
+   * @param address Canonical IP address for the host.
    * @param port Host HTTP port, or zero for the default port.
    * @return Human-readable endpoint text.
    */
   std::string format_discovered_host_endpoint(const std::string &address, uint16_t port) {
     const uint16_t effectivePort = app::effective_host_port(port);
-    return address + ":" + std::to_string(effectivePort);
+    return network::format_host_endpoint(address, effectivePort);
   }
 
   /**
@@ -89,7 +94,7 @@ namespace {
    *
    * @param result Discovery result to update.
    * @param displayName User-facing label for the discovered host.
-   * @param address Reachable IPv4 address for the host.
+   * @param address Reachable IP address for the host.
    * @param port Host HTTP port, or zero for the default Sunshine port.
    * @return True when a new host was appended.
    */
@@ -98,7 +103,7 @@ namespace {
       return false;
     }
 
-    const std::string normalizedAddress = app::normalize_ipv4_address(address);
+    const std::string normalizedAddress = app::normalize_host_address(address);
     if (normalizedAddress.empty()) {
       return false;
     }
@@ -118,6 +123,9 @@ namespace {
       return false;
     }
 
+    if (displayName.find_first_of("\t\r\n") != std::string::npos || displayName.find('\0') != std::string::npos) {
+      displayName.clear();
+    }
     if (displayName.empty()) {
       displayName = "Host " + normalizedAddress;
     }
@@ -281,6 +289,12 @@ namespace {
     service.port = port;
   }
 
+  /**
+   * @brief Save an IPv4 address for all Xbox discovery results using the corresponding DNS target.
+   * @param collector Active discovery sweep.
+   * @param domain Answer owner.
+   * @param ipv4Address Canonical IPv4 address.
+   */
   void remember_a_record(DiscoveryCollector *collector, std::string domain, std::string ipv4Address) {
     if (collector == nullptr || domain.empty() || ipv4Address.empty()) {
       return;
@@ -349,12 +363,7 @@ namespace {
         continue;
       }
 
-      append_discovered_host(
-        &result,
-        service.displayName.empty() ? first_dns_label(service.targetDomain) : service.displayName,
-        addressIterator->second,
-        service.port
-      );
+      append_discovered_host(&result, service.displayName.empty() ? first_dns_label(service.targetDomain) : service.displayName, addressIterator->second, service.port);
     }
 
     sort_discovered_hosts_in_place(&result.hosts);
@@ -478,6 +487,16 @@ namespace network {
     UNLOCK_TCPIP_CORE();
 
     return build_discover_hosts_result(collector);
+#elif defined(SUNSHINE_NATIVE_CLIENT)
+    DiscoverHostsResult pending = discover_native_hosts(timeoutMilliseconds);
+    DiscoverHostsResult result {{}, std::move(pending.errorMessage)};
+    for (auto &host : pending.hosts) {
+      if (host.port != 0) {
+        append_discovered_host(&result, std::move(host.displayName), host.address, host.port);
+      }
+    }
+    sort_discovered_hosts_in_place(&result.hosts);
+    return result;
 #else
     (void) timeoutMilliseconds;
     return {};

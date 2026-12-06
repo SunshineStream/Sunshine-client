@@ -17,7 +17,7 @@ namespace network {
    */
   struct DiscoveredHost {
     std::string displayName;  ///< User-facing host name discovered from the service instance.
-    std::string address;  ///< Canonical IPv4 address resolved for the host.
+    std::string address;  ///< Canonical IP address resolved for the host.
     uint16_t port = 0;  ///< Host HTTP port advertised by the discovered service.
   };
 
@@ -32,9 +32,8 @@ namespace network {
   /**
    * @brief Discover GameStream-compatible hosts on the local network.
    *
-   * The Xbox build uses lwIP mDNS/DNS-SD search support to look for compatible
-   * GameStream services. Host-native test builds return scripted results when a
-   * test handler is installed, or an empty successful result otherwise.
+   * Browses for Sunshine's DNS-SD service and resolves IPv4 and IPv6 endpoints on the
+   * local network. Host-native test builds can substitute scripted results.
    *
    * @param timeoutMilliseconds Maximum discovery window in milliseconds.
    * @return Discovered hosts plus an optional error message.

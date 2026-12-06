@@ -18,7 +18,11 @@
     <string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
     ${SUNSHINE_APPLE_ICON_PLIST}
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Connect to your Sunshine host to stream games over the local network.</string>
+    <string>Find and connect to Sunshine hosts to stream games over the local network.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_nvstream._tcp</string>
+    </array>
     <key>GCSupportsControllerUserInteraction</key>
     <true/>
     <key>UILaunchScreen</key>

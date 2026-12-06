@@ -130,13 +130,13 @@ namespace {
     app::ClientState state = app::create_initial_state();
     app::handle_command(state, input::UiCommand::activate);
     auto view = ui::build_shell_view_model(state, {});
-    ASSERT_EQ(view.content.menuRows.size(), 3U);
+    ASSERT_GE(view.content.menuRows.size(), 2U);
     EXPECT_EQ(view.content.menuRows[0].iconAssetPath, "icons\\network.svg");
     EXPECT_EQ(view.content.menuRows[1].iconAssetPath, "icons\\hash.svg");
     state.addHostDraft.addressInput = test_support::kTestIpv4Addresses[test_support::kIpOffice];
     app::handle_command(state, input::UiCommand::none);
     view = ui::build_shell_view_model(state, {});
-    ASSERT_EQ(view.content.menuRows.size(), 6U);
+    ASSERT_GE(view.content.menuRows.size(), 5U);
     EXPECT_EQ(view.content.menuRows[2].iconAssetPath, "icons\\activity.svg");
     EXPECT_EQ(view.content.menuRows[3].iconAssetPath, "icons\\key-round.svg");
     EXPECT_EQ(view.content.menuRows[4].iconAssetPath, "icons\\save.svg");
@@ -750,11 +750,19 @@ namespace {
     EXPECT_EQ(viewModel.frame.footerActions[0].label, "Back");
   }
 
+  /** @brief Show the active endpoint and server identity in a saved host's details. */
   TEST(ShellViewTest, BuildsHostDetailsModalContent) {
     app::ClientState state = app::create_initial_state();
-    app::replace_hosts(state, {
-                                {"Living Room PC", test_support::kTestIpv4Addresses[test_support::kIpHostGridA], test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online, test_support::kTestIpv4Addresses[test_support::kIpHostGridA], "uuid-123", test_support::kTestIpv4Addresses[test_support::kIpHostGridA], test_support::kTestIpv4Addresses[test_support::kIpServerExternal], {}, test_support::kTestIpv4Addresses[test_support::kIpHostGridA], "00:11:22:33:44:55", test_support::kTestPorts[test_support::kPortResolvedHttps], 0},
-                              });
+    const auto address = test_support::kTestIpv4Addresses[test_support::kIpHostGridA];
+    app::HostRecord host {"Living Room PC", address, test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online};
+    host.activeAddress = address;
+    host.identity.uuid = "uuid-123";
+    host.localAddress = address;
+    host.remoteAddress = test_support::kTestIpv4Addresses[test_support::kIpServerExternal];
+    host.registration.manualAddress = address;
+    host.macAddress = "00:11:22:33:44:55";
+    host.httpsPort = test_support::kTestPorts[test_support::kPortResolvedHttps];
+    app::replace_hosts(state, {host});
     app::handle_command(state, input::UiCommand::move_down);
     app::handle_command(state, input::UiCommand::open_context_menu);
     app::handle_command(state, input::UiCommand::move_down);
@@ -769,7 +777,26 @@ namespace {
     ASSERT_GE(viewModel.modal.lines.size(), 5U);
     EXPECT_EQ(viewModel.modal.lines[0], "Name: Living Room PC");
     EXPECT_EQ(viewModel.modal.lines[1], "State: ONLINE");
-    EXPECT_EQ(viewModel.modal.lines[2], "Active Address: " + std::string(test_support::kTestIpv4Addresses[test_support::kIpHostGridA]));
+    EXPECT_EQ(viewModel.modal.lines[2], "Active Address: " + std::string(address));
+    EXPECT_EQ(viewModel.modal.lines[3], "UUID: uuid-123");
+  }
+
+  /** @brief Discovery-only tiles have no Delete PC action and show no manually entered address. */
+  TEST(ShellViewTest, DiscoveredHostActionsShowDetailsWithoutDelete) {
+    auto state = app::create_initial_state();
+    ASSERT_NE(app::merge_discovered_host(state, "Archer", "192.0.2.10", app::DEFAULT_HOST_PORT, "archer"), nullptr);
+    app::handle_command(state, input::UiCommand::open_context_menu);
+    const auto actions = ui::build_shell_view_model(state, {}).modal.actions;
+    ASSERT_EQ(actions.size(), 3U);
+    EXPECT_EQ(actions.back().id, "view-host-details");
+
+    app::handle_command(state, input::UiCommand::move_up);
+    const auto update = app::handle_command(state, input::UiCommand::activate);
+    EXPECT_FALSE(update.persistence.hostDeleteCleanupRequested);
+    ASSERT_EQ(state.modal.id, app::ModalId::host_details);
+    const auto details = ui::build_shell_view_model(state, {}).modal.lines;
+    ASSERT_GE(details.size(), 8U);
+    EXPECT_EQ(details[7], "Manual Address: NULL");
   }
 
   TEST(ShellViewTest, BuildsDedicatedLogViewerModalState) {

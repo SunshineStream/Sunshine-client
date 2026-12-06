@@ -79,8 +79,9 @@ model or OS version.
 
 ## Test with Sunshine
 
-1. Allow local network access if prompted. In **Add Host**, enter the LAN IPv4 address of the
-   computer running Sunshine. The Sunshine host can be a Windows PC.
+1. Allow local network access if prompted and verify that Sunshine appears automatically when the
+   device and host are on the same LAN. To connect manually, enter the host's LAN IPv4 or IPv6
+   address in **Add Host**. The Sunshine host can be a Windows PC.
 2. Pair with Sunshine and launch **Desktop**. Check video and audio, then stop the stream and
    confirm Sunshine returns to its app list.
 3. On hardware, check touch navigation on iPhone, remote navigation on Apple TV, and gamepad

@@ -87,7 +87,7 @@ namespace {
 
 namespace app {
   ScreenshotSource screenshot_source(const HostRecord &host, const HostAppRecord &application) {
-    return {host.uuid, host.address, effective_host_port(host.port), host.displayName, application.id, application.name};
+    return {host.identity.uuid, host.address, effective_host_port(host.port), host.displayName, application.id, application.name};
   }
 
   bool screenshot_source_matches(const ScreenshotSource &captured, const ScreenshotSource &requested) {

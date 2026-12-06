@@ -55,21 +55,39 @@ namespace app {
     bool running = false;  ///< True when the app is currently running on the host.
   };
 
+  /** @brief Server identity and its verified alternate endpoint. */
+  struct HostIdentity {
+    std::string uuid;  ///< Host UUID reported by Sunshine or GeForce Experience.
+    std::string certificateFingerprint;  ///< SHA-256 pin established by successful PIN pairing.
+    std::string alternateAddress;  ///< Verified address in the other IP family at the same HTTP port.
+  };
+
+  /** @brief How a host entered the browser and whether it was explicitly saved. */
+  enum class HostSource {
+    saved,  ///< Manually saved or successfully paired.
+    discovered,  ///< Temporary result of automatic discovery.
+  };
+
+  /** @brief Saved input and discovery provenance for a host record. */
+  struct HostRegistration {
+    HostSource source = HostSource::saved;  ///< Lifecycle of this record.
+    std::string manualAddress;  ///< Original address the user entered, if known.
+  };
+
   /**
-   * @brief Manual host record shown in the shell.
+   * @brief Saved or temporarily discovered host shown in the shell.
    */
   struct HostRecord {
     std::string displayName;  ///< User-facing host label shown in the shell.
-    std::string address;  ///< Stored primary IPv4 address for the host.
+    std::string address;  ///< Stored primary numeric IP address for the host.
     uint16_t port = 0;  ///< Stored HTTP port override where zero means DEFAULT_HOST_PORT.
     PairingState pairingState = PairingState::not_paired;  ///< Current pairing state for this client.
     HostReachability reachability = HostReachability::unknown;  ///< Most recent reachability probe result.
     std::string activeAddress;  ///< Best currently reachable address for live operations.
-    std::string uuid;  ///< Host UUID reported by Sunshine or GeForce Experience.
     std::string localAddress;  ///< Reported LAN address from the host status response.
     std::string remoteAddress;  ///< Reported WAN address from the host status response.
     std::string ipv6Address;  ///< Reported IPv6 address from the host status response.
-    std::string manualAddress;  ///< Original manually entered address, when different from address.
+    HostRegistration registration;  ///< Saved input and discovery provenance.
     std::string macAddress;  ///< Reported MAC address for the host.
     uint16_t httpsPort = 0;  ///< HTTPS port reported by the host for asset requests.
     uint32_t runningGameId = 0;  ///< Currently running app identifier, or zero when idle.
@@ -79,6 +97,15 @@ namespace app {
     uint16_t resolvedHttpPort = 0;  ///< Effective HTTP port confirmed by the latest status query.
     uint64_t appListContentHash = 0;  ///< Stable hash of the last fetched app list contents.
     uint32_t lastAppListRefreshTick = 0;  ///< Tick count for the most recent app list refresh.
+    HostIdentity identity;  ///< Server identity used for endpoint verification and rediscovery.
+
+    /**
+     * @brief Check whether this tile is temporary.
+     * @return True when the tile is neither manually saved nor paired.
+     */
+    [[nodiscard]] bool is_discovery_only() const {
+      return registration.source == HostSource::discovered;
+    }
   };
 
   /**
@@ -122,6 +149,13 @@ namespace app {
   bool is_valid_ipv4_address(std::string_view address);
 
   /**
+   * @brief Normalize a numeric IPv4 or scoped IPv6 host address.
+   * @param address Address or bracketed IPv6 literal.
+   * @return Canonical address, or an empty string when invalid.
+   */
+  std::string normalize_host_address(std::string_view address);
+
+  /**
    * @brief Build a controller-friendly default display name for a host.
    *
    * @param normalizedAddress Canonical IPv4 address.
@@ -159,16 +193,22 @@ namespace app {
   /**
    * @brief Return whether a host record matches a specific endpoint.
    *
-   * A host matches when the canonical host address equals @p normalizedAddress and
-   * @p port matches any known effective host endpoint (stored HTTP port, resolved
-   * HTTP port, or HTTPS port).
+   * The saved HTTP port distinguishes instances on the same IP address, even
+   * when the instances advertise overlapping ports.
    *
    * @param host Host record to test.
    * @param normalizedAddress Canonical IPv4 address to compare.
    * @param port Endpoint port where zero means DEFAULT_HOST_PORT.
-   * @return true when the host record can be reached by the given endpoint.
+   * @return True when the address and saved HTTP port match.
    */
   bool host_matches_endpoint(const HostRecord &host, std::string_view normalizedAddress, uint16_t port);
+
+  /**
+   * @brief Save a complete host record at its address and HTTP port, replacing an existing match.
+   * @param records Saved host list to update.
+   * @param host Record from the active host screen, including its current pairing identity.
+   */
+  void update_saved_host(std::vector<HostRecord> &records, const HostRecord &host);
 
   /**
    * @brief Validate a host record before saving or serializing it.

@@ -1,0 +1,19 @@
+[
+  {
+    "type": "git",
+    "x-renovate": {
+      "datasource": "github-tags",
+      "depName": "mjansson/mdns",
+      "versioning": "semver"
+    },
+    "url": "https://github.com/mjansson/mdns.git",
+    "tag": "1.4.3",
+    "commit": "1727be0602941a714cb6048a737f0584b1cebf3c",
+    "dest": "deps/mdns",
+    "x-checker-data": {
+      "type": "git",
+      "tag-pattern": "^([0-9]+[.][0-9]+[.][0-9]+)$",
+      "version-scheme": "semantic"
+    }
+  }
+]
