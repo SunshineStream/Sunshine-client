@@ -164,6 +164,8 @@ namespace startup {
       return {false, errorMessage};
     }
 
+    register_xbox_save_directory(directoryPath);
+
     if (const std::string uniqueIdPath = join_path(directoryPath, UNIQUE_ID_FILE_NAME); !write_file_text(uniqueIdPath, identity.uniqueId, &errorMessage)) {
       return {false, "Failed to save pairing unique ID to '" + uniqueIdPath + "': " + errorMessage};
     }

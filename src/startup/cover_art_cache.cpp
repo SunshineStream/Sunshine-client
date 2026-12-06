@@ -126,6 +126,8 @@ namespace startup {
     if (!platform::ensure_directory_exists(cacheRoot, &errorMessage)) {
       return {false, errorMessage};
     }
+    register_xbox_save_directory(cacheRoot);
+
     if (!platform::ensure_directory_exists(platform::parent_directory(cover_art_cache_path(cacheKey, cacheRoot)), &errorMessage)) {
       return {false, errorMessage};
     }

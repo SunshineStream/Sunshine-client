@@ -22,6 +22,19 @@ namespace startup {
   std::string title_scoped_storage_root();
 
   /**
+   * @brief Write dashboard metadata for the title and its existing Sunshine save folders.
+   * @param titleRoot Existing title ID directory within UDATA.
+   * @return True when all applicable metadata was written or already up to date.
+   */
+  bool refresh_xbox_dashboard_metadata(const std::string &titleRoot);
+
+  /**
+   * @brief Register a newly created Sunshine save folder with the Xbox dashboard.
+   * @param directory Existing save directory, potentially with a trailing separator.
+   */
+  void register_xbox_save_directory(const std::string &directory);
+
+  /**
    * @brief Return the default storage path for a file or directory under Sunshine-managed storage.
    *
    * On nxdk builds this prefixes the supplied entry with the title-scoped save root.
