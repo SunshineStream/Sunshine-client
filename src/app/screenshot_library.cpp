@@ -298,6 +298,7 @@ namespace app {
       }
       return {};
     }
+    startup::register_xbox_save_directory(folder);
     for (unsigned int suffix = 0; suffix < 10000; ++suffix) {
       const std::string path = folder + "screenshot-" + std::to_string(capturedAt) + "-" + std::to_string(suffix) + ".bmp";
       if (!platform::try_get_file_size(path)) {

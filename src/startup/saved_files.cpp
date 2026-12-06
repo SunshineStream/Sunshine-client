@@ -98,6 +98,18 @@ namespace {
     files->push_back({path, displayName, sizeBytes});
   }
 
+#ifdef NXDK
+  /**
+   * @brief Identify the dashboard label using FATX's case-insensitive filename comparison.
+   * @param name Basename of an entry in the cover-art cache.
+   * @return True when the entry is named SaveMeta.xbx in any casing.
+   */
+  bool is_dashboard_save_metadata(const std::string &name) {
+    constexpr char metadataName[] = "SaveMeta.xbx";
+    return name.size() == sizeof(metadataName) - 1 && path_has_prefix(name, metadataName);
+  }
+#endif
+
   void append_directory_files(
     std::vector<startup::SavedFileEntry> *files,
     std::unordered_map<std::string, bool> *seenPaths,
@@ -131,6 +143,11 @@ namespace {
         append_directory_files(files, seenPaths, warnings, entryPath, displayPrefix);
         continue;
       }
+  #ifdef NXDK
+      if (is_dashboard_save_metadata(entryName)) {
+        continue;
+      }
+  #endif
 
       const std::string relativePath = relative_path_from_root(rootPath, entryPath);
       const std::string displayName = displayPrefix.empty() ? relativePath : join_path(displayPrefix, relativePath);
@@ -207,6 +224,11 @@ namespace {
       if (path.size() == rootLength) {
         return false;
       }
+#ifdef NXDK
+      if (is_dashboard_save_metadata(file_name_from_path(path))) {
+        return false;
+      }
+#endif
       return path[rootLength] == '\\' || path[rootLength] == '/';
     }
 
