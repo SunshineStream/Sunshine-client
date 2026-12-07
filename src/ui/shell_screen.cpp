@@ -5404,7 +5404,7 @@ namespace {
       reset_shell_input_state(inputState);
     }
     if (changing || state.shell.inputDevice != input::UiInputDevice::gamepad) {
-      state.shell.gamepadGlyphs = input::gamepad_glyphs(*controller);
+      state.shell.gamepadGlyphs = input::gamepad_glyphs(instance);
     }
     set_shell_input_device(state, inputState, input::UiInputDevice::gamepad);
     return true;
@@ -5436,7 +5436,7 @@ namespace {
         return input::UiCommand::none;
       case SDL_EVENT_GAMEPAD_REMAPPED:
         if (should_close_removed_controller(*controller, event.gdevice)) {
-          state.shell.gamepadGlyphs = input::gamepad_glyphs(*controller);
+          state.shell.gamepadGlyphs = input::gamepad_glyphs(event.gdevice.which);
         }
         return input::UiCommand::none;
       case SDL_EVENT_GAMEPAD_BUTTON_DOWN:

@@ -234,41 +234,35 @@ namespace {
 
   FirmwareJob firmware;  ///< Only one installer may write the shared XBDK driver cache at a time.
 
-  // XBDK calls these through its C installer interface with a FirmwareJob as userdata.
-  extern "C" {
-    /**
-     * @brief Ask the title thread to render consent and wait until the user responds.
-     * @param release Immutable release metadata supplied by XBDK.
-     * @param replacing Whether XBDK found obsolete cached files.
-     * @param context Current firmware job.
-     * @return True only after explicit approval.
-     */
-    static bool approve_firmware([[maybe_unused]] const DriverFirmwareRelease *release, bool replacing, void *context) {
-      auto &job = *static_cast<FirmwareJob *>(context);
-      job.approval.store(replacing ? Approval::replace : Approval::install);
-      while (!job.cancel.load()) {
-        if (job.approval.load() == Approval::approved) {
-          return true;
-        }
-        SDL_Delay(16);
+  /**
+   * @brief Ask the title thread to render consent and wait until the user responds.
+   * @param job Current firmware job.
+   * @param replacing Whether XBDK found obsolete cached files.
+   * @return True only after explicit approval.
+   */
+  bool approve_firmware(FirmwareJob &job, bool replacing) {
+    job.approval.store(replacing ? Approval::replace : Approval::install);
+    while (!job.cancel.load()) {
+      if (job.approval.load() == Approval::approved) {
+        return true;
       }
-      return false;
+      SDL_Delay(16);
     }
+    return false;
+  }
 
-    /**
-     * @brief Publish XBDK installer progress and allow it to stop at the next checkpoint.
-     * @param stage Current installer stage.
-     * @param received Bytes received across all files.
-     * @param total Expected total, or zero if unavailable.
-     * @param context Current firmware job.
-     * @return True while the job should continue.
-     */
-    static bool report_progress(DriverFirmwareStage stage, size_t received, size_t total, void *context) {
-      auto &job = *static_cast<FirmwareJob *>(context);
-      job.percent.store(total == 0 ? 0 : std::min<std::uint64_t>(100, static_cast<std::uint64_t>(received) * 100 / total));
-      job.stage.store(stage);
-      return !job.cancel.load();
-    }
+  /**
+   * @brief Publish XBDK installer progress and allow it to stop at the next checkpoint.
+   * @param job Current firmware job.
+   * @param stage Current installer stage.
+   * @param received Bytes received across all files.
+   * @param total Expected total, or zero if unavailable.
+   * @return True while the job should continue.
+   */
+  bool report_progress(FirmwareJob &job, DriverFirmwareStage stage, size_t received, size_t total) {
+    job.percent.store(total == 0 ? 0 : std::min<std::uint64_t>(100, static_cast<std::uint64_t>(received) * 100 / total));
+    job.stage.store(stage);
+    return !job.cancel.load();
   }
 
   /**
@@ -278,7 +272,16 @@ namespace {
    */
   int SDLCALL install_firmware(void *context) {
     auto &job = *static_cast<FirmwareJob *>(context);
-    const DriverFirmwareCallbacks callbacks {approve_firmware, report_progress, &job};
+    // Adapt the SDK's userdata only where the typed firmware job crosses the callback boundary.
+    const DriverFirmwareCallbacks callbacks {
+      [](const DriverFirmwareRelease *, bool replacing, auto *userdata) {
+        return approve_firmware(*static_cast<FirmwareJob *>(userdata), replacing);
+      },
+      [](DriverFirmwareStage stage, size_t received, size_t total, auto *userdata) {
+        return report_progress(*static_cast<FirmwareJob *>(userdata), stage, received, total);
+      },
+      &job,
+    };
     job.result.store(driver_firmware_prepare(job.target, &callbacks));
     return 0;
   }

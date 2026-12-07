@@ -55,7 +55,8 @@ namespace input {
     return true;
   }
 
-  GamepadGlyphs gamepad_glyphs(SDL_Gamepad *controller) {
+  GamepadGlyphs gamepad_glyphs(SDL_JoystickID instance) {
+    auto *controller = SDL_GetGamepadFromID(instance);
     if (controller == nullptr) {
       return GamepadGlyphs::generic;
     }

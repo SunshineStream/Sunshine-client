@@ -646,7 +646,7 @@ namespace streaming {
     controls_.navigation_.dockTriggerDown = false;
     controls_.navigation_.inputDevice = device < 0 ? input::UiInputDevice::keyboard : input::UiInputDevice::gamepad;
     if (device >= 0) {
-      controls_.navigation_.gamepadGlyphs = input::gamepad_glyphs(SDL_GetGamepadFromID(device));
+      controls_.navigation_.gamepadGlyphs = input::gamepad_glyphs(device);
     }
     controls_.router_.set_captured(true);
     controls_.navigation_.armed = false;
@@ -869,10 +869,10 @@ namespace streaming {
     const bool gamepadActivity = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (triggerAxis ? event.gaxis.value >= 16000 : std::abs(static_cast<int>(event.gaxis.value)) >= input::StreamMenu::WHEEL_DEADZONE));
     if (gamepadActivity) {
       const auto instance = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? event.gbutton.which : event.gaxis.which;
-      if (SDL_Gamepad *gamepad = SDL_GetGamepadFromID(instance); gamepad != nullptr && (navigation.armed || controls_.menu_.owner == instance) && (controls_.menu_.owner != instance || navigation.inputDevice != input::UiInputDevice::gamepad)) {
+      if (SDL_GetGamepadFromID(instance) != nullptr && (navigation.armed || controls_.menu_.owner == instance) && (controls_.menu_.owner != instance || navigation.inputDevice != input::UiInputDevice::gamepad)) {
         controls_.menu_.owner = instance;
         navigation.inputDevice = input::UiInputDevice::gamepad;
-        navigation.gamepadGlyphs = input::gamepad_glyphs(gamepad);
+        navigation.gamepadGlyphs = input::gamepad_glyphs(instance);
         navigation.keyboard.reset();
         navigation.controller.reset();
         navigation.pageTriggerDown = false;
@@ -1197,7 +1197,7 @@ namespace streaming {
           if (device.handle != nullptr && SDL_GetGamepadID(device.handle) == event.gdevice.which) {
             device.shortcuts = shortcut_bindings(device.handle);
             if (controls_.menu_.owner == event.gdevice.which) {
-              controls_.navigation_.gamepadGlyphs = input::gamepad_glyphs(device.handle);
+              controls_.navigation_.gamepadGlyphs = input::gamepad_glyphs(event.gdevice.which);
               controls_.panel_.dirty = true;
             }
           }

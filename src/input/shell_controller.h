@@ -86,10 +86,10 @@ namespace input {
 
   /**
    * @brief Identify the physical glyph set from the SDL mapping, hardware revision, or adapter identity.
-   * @param controller Open controller driving the UI.
-   * @return Artwork to use for SDL's positional buttons.
+   * @param instance SDL instance ID of the controller driving the UI.
+   * @return Artwork for SDL's positional buttons, or generic artwork when the device is not open.
    */
-  GamepadGlyphs gamepad_glyphs(SDL_Gamepad *controller);
+  GamepadGlyphs gamepad_glyphs(SDL_JoystickID instance);
 
   /**
    * @brief Preserve a working controller, or acquire an already attached replacement after removal.

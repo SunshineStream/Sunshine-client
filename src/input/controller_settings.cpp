@@ -70,7 +70,7 @@ namespace {
       ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "right-grip-upper.svg", "R4"},
       ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "right-grip-lower.svg", "R5"},
     };
-    const auto model = input::gamepad_glyphs(gamepad);
+    const auto model = input::gamepad_glyphs(SDL_GetGamepadID(gamepad));
     for (const auto &extra : extraButtons) {
       if (extra.layout == model && SDL_GamepadHasButton(gamepad, extra.button)) {
         dialog.extraButtons.push_back({extra.label, "icons\\" + ui::gamepad_glyph_asset(extra.glyph, model)});

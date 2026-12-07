@@ -177,6 +177,14 @@ extern "C" {
     return &registry().handles[id];
   }
 
+  SDL_Gamepad *SDL_GetGamepadFromID(SDL_JoystickID instance) {
+    if (instance < FIRST_INSTANCE || instance - FIRST_INSTANCE >= registry().devices.size()) {
+      return nullptr;
+    }
+    const auto id = instance - FIRST_INSTANCE;
+    return registry().devices[id].references > 0 ? &registry().handles[id] : nullptr;
+  }
+
   void SDL_CloseGamepad(const SDL_Gamepad *controller) {
     auto &device = registry().devices[controller->slot];
     EXPECT_GT(device.references, 0);
@@ -208,9 +216,9 @@ namespace {
     auto *share = SDL_OpenGamepad(FIRST_INSTANCE + 1);
     auto *other = SDL_OpenGamepad(FIRST_INSTANCE + 2);
     EXPECT_STRNE(SDL_GetGamepadName(adapter), SDL_GetGamepadName(share));
-    EXPECT_EQ(input::gamepad_glyphs(adapter), input::GamepadGlyphs::xbox_one_series);
-    EXPECT_EQ(input::gamepad_glyphs(share), input::GamepadGlyphs::xbox_one_series);
-    EXPECT_EQ(input::gamepad_glyphs(other), input::GamepadGlyphs::generic);
+    EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE), input::GamepadGlyphs::xbox_one_series);
+    EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE + 1), input::GamepadGlyphs::xbox_one_series);
+    EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE + 2), input::GamepadGlyphs::generic);
     SDL_CloseGamepad(other);
     SDL_CloseGamepad(share);
     SDL_CloseGamepad(adapter);
@@ -232,7 +240,7 @@ namespace {
     auto *active = SDL_OpenGamepad(FIRST_INSTANCE);
     ASSERT_TRUE(input::use_shell_controller(&active, FIRST_INSTANCE + 1));
     EXPECT_EQ(SDL_GetGamepadID(active), FIRST_INSTANCE + 1);
-    EXPECT_EQ(input::gamepad_glyphs(active), input::GamepadGlyphs::dualshock4);
+    EXPECT_EQ(input::gamepad_glyphs(SDL_GetGamepadID(active)), input::GamepadGlyphs::dualshock4);
     EXPECT_EQ(registry().devices[0].references, 1);
     EXPECT_EQ(registry().devices[1].references, 2);
     EXPECT_TRUE(input::use_shell_controller(&active, FIRST_INSTANCE + 1));
@@ -250,7 +258,7 @@ namespace {
   }
 
   /**
-   * @brief Choose artwork using SDL's type and the device IDs that distinguish shared SDL types.
+   * @brief Choose artwork by SDL type and model, with generic hints for IDs without an open handle.
    */
   TEST_F(ShellControllerTest, SelectsThePhysicalGlyphFamilyByTypeAndDeviceIdentity) {
     using input::GamepadGlyphs;
@@ -286,23 +294,24 @@ namespace {
       pad.type = entry.type;
       pad.vendor = entry.vendor;
       pad.product = entry.product;
-      EXPECT_EQ(input::gamepad_glyphs(controller), entry.expected);
+      EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE), entry.expected);
     }
     pad.type = SDL_GAMEPAD_TYPE_UNKNOWN;
     pad.vendor = 0;
     pad.product = 0;
     pad.name = "Original Xbox Controller #2";
-    EXPECT_EQ(input::gamepad_glyphs(controller), GamepadGlyphs::xbox_original);
+    EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE), GamepadGlyphs::xbox_original);
     pad.name = nullptr;
     pad.south = SDL_GAMEPAD_BUTTON_LABEL_CROSS;
-    EXPECT_EQ(input::gamepad_glyphs(controller), GamepadGlyphs::dualshock3);
+    EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE), GamepadGlyphs::dualshock3);
     pad.south = SDL_GAMEPAD_BUTTON_LABEL_B;
-    EXPECT_EQ(input::gamepad_glyphs(controller), GamepadGlyphs::switch_pro);
+    EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE), GamepadGlyphs::switch_pro);
     pad.south = SDL_GAMEPAD_BUTTON_LABEL_A;
     pad.west = SDL_GAMEPAD_BUTTON_LABEL_B;
-    EXPECT_EQ(input::gamepad_glyphs(controller), GamepadGlyphs::gamecube);
-    EXPECT_EQ(input::gamepad_glyphs(nullptr), GamepadGlyphs::generic);
+    EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE), GamepadGlyphs::gamecube);
+    EXPECT_EQ(input::gamepad_glyphs(0), GamepadGlyphs::generic);
     SDL_CloseGamepad(controller);
+    EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE), GamepadGlyphs::generic);
   }
 
   /**

@@ -4,6 +4,9 @@
  */
 #include "src/ui/controller_glyphs.h"
 
+// standard includes
+#include <array>
+
 namespace {
   using input::GamepadGlyphs;
 
@@ -17,35 +20,35 @@ namespace {
     std::string_view asset;  ///< SVG filename to use.
   };
 
-  constexpr GlyphOverride glyphOverrides[] {
-    {GamepadGlyphs::xbox_original, "lb.svg", "xbox", "white.svg"},
-    {GamepadGlyphs::xbox_original, "rb.svg", "xbox", "black.svg"},
-    {GamepadGlyphs::xbox_original, "guide.svg", "generic", "guide.svg"},
-    {GamepadGlyphs::xbox_original, "back.svg", "xbox", "legacy-back.svg"},
-    {GamepadGlyphs::xbox_original, "start.svg", "xbox", "legacy-start.svg"},
-    {GamepadGlyphs::xbox_original, "share.svg", "generic", "share.svg"},
-    {GamepadGlyphs::xbox360, "back.svg", "xbox", "legacy-back.svg"},
-    {GamepadGlyphs::xbox360, "start.svg", "xbox", "legacy-start.svg"},
-    {GamepadGlyphs::xbox360, "share.svg", "generic", "share.svg"},
-    {GamepadGlyphs::dualshock3, "back.svg", "playstation", "legacy-select.svg"},
-    {GamepadGlyphs::dualshock3, "start.svg", "playstation", "legacy-start.svg"},
-    {GamepadGlyphs::dualshock3, "share.svg", "generic", "share.svg"},
-    {GamepadGlyphs::dualshock4, "back.svg", "playstation", "dualshock-share.svg"},
-    {GamepadGlyphs::dualshock4, "start.svg", "playstation", "dualshock-options.svg"},
-    {GamepadGlyphs::dualshock4, "share.svg", "generic", "share.svg"},
-    {GamepadGlyphs::dualsense, "back.svg", "playstation", "create.svg"},
-    {GamepadGlyphs::dualsense, "start.svg", "playstation", "options.svg"},
+  constexpr std::array glyphOverrides {
+    GlyphOverride {GamepadGlyphs::xbox_original, "lb.svg", "xbox", "white.svg"},
+    GlyphOverride {GamepadGlyphs::xbox_original, "rb.svg", "xbox", "black.svg"},
+    GlyphOverride {GamepadGlyphs::xbox_original, "guide.svg", "generic", "guide.svg"},
+    GlyphOverride {GamepadGlyphs::xbox_original, "back.svg", "xbox", "legacy-back.svg"},
+    GlyphOverride {GamepadGlyphs::xbox_original, "start.svg", "xbox", "legacy-start.svg"},
+    GlyphOverride {GamepadGlyphs::xbox_original, "share.svg", "generic", "share.svg"},
+    GlyphOverride {GamepadGlyphs::xbox360, "back.svg", "xbox", "legacy-back.svg"},
+    GlyphOverride {GamepadGlyphs::xbox360, "start.svg", "xbox", "legacy-start.svg"},
+    GlyphOverride {GamepadGlyphs::xbox360, "share.svg", "generic", "share.svg"},
+    GlyphOverride {GamepadGlyphs::dualshock3, "back.svg", "playstation", "legacy-select.svg"},
+    GlyphOverride {GamepadGlyphs::dualshock3, "start.svg", "playstation", "legacy-start.svg"},
+    GlyphOverride {GamepadGlyphs::dualshock3, "share.svg", "generic", "share.svg"},
+    GlyphOverride {GamepadGlyphs::dualshock4, "back.svg", "playstation", "dualshock-share.svg"},
+    GlyphOverride {GamepadGlyphs::dualshock4, "start.svg", "playstation", "dualshock-options.svg"},
+    GlyphOverride {GamepadGlyphs::dualshock4, "share.svg", "generic", "share.svg"},
+    GlyphOverride {GamepadGlyphs::dualsense, "back.svg", "playstation", "create.svg"},
+    GlyphOverride {GamepadGlyphs::dualsense, "start.svg", "playstation", "options.svg"},
     // The stream wheel sends host Share. A DualSense's SDL MISC1 is its mute button.
-    {GamepadGlyphs::dualsense, "share.svg", "generic", "share.svg"},
-    {GamepadGlyphs::switch_pro, "share.svg", "nintendo", "capture.svg"},
-    {GamepadGlyphs::switch_2_pro, "share.svg", "nintendo", "capture.svg"},
-    {GamepadGlyphs::steam_controller_2, "share.svg", "steam-controller-2", "quick-access.svg"},
-    {GamepadGlyphs::gamecube, "back.svg", "generic", "back.svg"},
-    {GamepadGlyphs::gamecube, "share.svg", "generic", "share.svg"},
-    {GamepadGlyphs::gamecube, "guide.svg", "generic", "guide.svg"},
-    {GamepadGlyphs::gamecube, "lb.svg", "generic", "lb.svg"},
-    {GamepadGlyphs::gamecube_switch_2, "back.svg", "generic", "back.svg"},
-    {GamepadGlyphs::gamecube_switch_2, "share.svg", "gamecube", "capture.svg"},
+    GlyphOverride {GamepadGlyphs::dualsense, "share.svg", "generic", "share.svg"},
+    GlyphOverride {GamepadGlyphs::switch_pro, "share.svg", "nintendo", "capture.svg"},
+    GlyphOverride {GamepadGlyphs::switch_2_pro, "share.svg", "nintendo", "capture.svg"},
+    GlyphOverride {GamepadGlyphs::steam_controller_2, "share.svg", "steam-controller-2", "quick-access.svg"},
+    GlyphOverride {GamepadGlyphs::gamecube, "back.svg", "generic", "back.svg"},
+    GlyphOverride {GamepadGlyphs::gamecube, "share.svg", "generic", "share.svg"},
+    GlyphOverride {GamepadGlyphs::gamecube, "guide.svg", "generic", "guide.svg"},
+    GlyphOverride {GamepadGlyphs::gamecube, "lb.svg", "generic", "lb.svg"},
+    GlyphOverride {GamepadGlyphs::gamecube_switch_2, "back.svg", "generic", "back.svg"},
+    GlyphOverride {GamepadGlyphs::gamecube_switch_2, "share.svg", "gamecube", "capture.svg"},
   };  ///< Model-specific exceptions to the shared artwork directories.
 
   /**
@@ -97,8 +100,7 @@ namespace ui {
     }
     const auto family = glyph_family(layout);
     // GameCube has no stick clicks. Generic and Steam share the Xbox click hints.
-    const bool stickClick = asset == "left-stick-click.svg" || asset == "right-stick-click.svg";
-    if (stickClick && (family == "generic" || family == "gamecube" || family == "steam-controller-2")) {
+    if (const bool stickClick = asset == "left-stick-click.svg" || asset == "right-stick-click.svg"; stickClick && (family == "generic" || family == "gamecube" || family == "steam-controller-2")) {
       return glyph_path("xbox", asset);
     }
     return glyph_path(family, asset);

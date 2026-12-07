@@ -113,6 +113,12 @@ extern "C" {
    */
   SDL_Gamepad *SDL_OpenGamepad(SDL_JoystickID instance);
   /**
+   * @brief Look up an open gamepad without taking another reference.
+   * @param instance Stable SDL instance ID.
+   * @return Borrowed handle, or null when the device has no open reference.
+   */
+  SDL_Gamepad *SDL_GetGamepadFromID(SDL_JoystickID instance);
+  /**
    * @brief Release one owned gamepad reference in the test registry.
    * @param gamepad Stable handle identifying the registry entry.
    */
