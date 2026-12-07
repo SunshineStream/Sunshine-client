@@ -20,9 +20,9 @@ function(_sunshine_patched_source_dir out_var name revision patch)
     set(${out_var} "${FETCHCONTENT_BASE_DIR}/${name}-${revision_id}-${patch_id}-src" PARENT_SCOPE)
 endfunction()
 
-# Desktop FFmpeg SDK packages.
+# Desktop FFmpeg decoder packages.
 # renovate: datasource=github-releases depName=LizardByte/build-deps versioning=semver
-set(SUNSHINE_BUILD_DEPS_TAG v2026.1017.131201)
+set(SUNSHINE_BUILD_DEPS_TAG v2026.1207.15500)
 
 # FFmpeg for mobile and TV SDK builds.
 # renovate: datasource=github-tags depName=FFmpeg/FFmpeg versioning=semver-coerced
