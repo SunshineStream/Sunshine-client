@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 512 512">
+  <!--Adapted from Options by Zacksly. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/. Color and viewport adapted for Sunshine.-->
+  <line x1="215.55" y1="92.38" x2="340.5" y2="92.38" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+  <line x1="215.55" y1="58.78" x2="340.5" y2="58.78" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+  <line x1="215.55" y1="125.99" x2="340.5" y2="125.99" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+  <path d="M177,362.06c5.29-17.95,30-143.46,35.27-158.08,25.62-64.17,129.59-43.66,127.29,26.84-4.67,30.27-30.05,139.85-35.71,170.8C278.58,480.82,152.57,443,177,362.06Z" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="24" />
+</svg>

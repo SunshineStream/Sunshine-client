@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 512 512">
+  <!--Adapted from Share by Zacksly. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/. Color and viewport adapted for Sunshine.-->
+  <path d="M335.41,168.43H176.59a87.57,87.57,0,0,0,0,175.14H335.41a87.57,87.57,0,0,0,0-175.14Z" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="24" />
+  <polyline points="182.38 233.69 182.38 288.95 340.15 288.95 340.15 233.69" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+  <line x1="261.26" y1="261.32" x2="261.26" y2="203.74" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+  <polyline points="228.88 239.29 261.26 206.9 293.64 239.29" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" stroke-linecap="round" />
+</svg>

@@ -39,6 +39,7 @@ jobs:
         uses: XbFoundry/xbdk@e9baad72b389e9c35c82e86c78749ba1a87cd3c6
         with:
           install: >-
+            driver-firmware
             ffmpeg
             googletest
             jitterentropy
@@ -48,6 +49,7 @@ jobs:
             sdl
             sdl_image
             sdl_ttf
+            xbox-wireless
             zlib
           msys2-install: >-
             diffutils

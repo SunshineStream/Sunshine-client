@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <path d="M22 6H42L58 22V42L42 58H22L6 42V22Z" fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="16" fill="none" stroke="#FFFFFF" stroke-width="2.3"/>
+  <path d="M38.56 27.52 36.32 29.28C35.36 27.68 34.08 26.72 32.48 26.72C29.92 26.72 28.32 28.96 28.32 32C28.32 35.04 29.92 37.28 32.48 37.28C34.08 37.28 35.36 36.32 36.32 34.72L38.56 36.48C37.12 38.72 35.04 40 32.48 40C28.32 40 25.44 36.64 25.44 32C25.44 27.36 28.32 24 32.48 24C35.04 24 37.12 25.28 38.56 27.52Z" fill="#FFD160"/>
+</svg>

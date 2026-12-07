@@ -24,6 +24,16 @@ namespace ui {
     std::string label;  ///< User-facing label shown in the menu.
     std::string description;  ///< Helper copy explaining what the item changes or activates.
     bool enabled;  ///< True when the item can be selected and activated.
+
+    /**
+     * @brief Compare visible content and action identity for a refreshed menu.
+     * @param left First item.
+     * @param right Second item.
+     * @return True when both items have identical content.
+     */
+    friend bool operator==(const MenuItem &left, const MenuItem &right) {
+      return left.id == right.id && left.label == right.label && left.description == right.description && left.enabled == right.enabled;
+    }
   };
 
   /**

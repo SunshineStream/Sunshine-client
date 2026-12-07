@@ -176,6 +176,7 @@ namespace ui {
     std::vector<std::string> lines;  ///< Modal dialog body lines.
     std::vector<ShellActionRow> actions;  ///< Modal action rows.
     std::vector<ShellFooterAction> footerActions;  ///< Footer actions displayed while a modal is open.
+    std::vector<ShellFooterAction> controllerButtons;  ///< Device glyphs shown as information above the footer.
     std::optional<StreamStartupStep> streamStartupStep;  ///< Replaces the busy footer with a stepped progress bar.
   };
 

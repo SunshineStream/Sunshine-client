@@ -74,6 +74,7 @@ namespace app {
     confirmation,  ///< Destructive-action confirmation dialog.
     log_viewer,  ///< Dedicated log viewer modal.
     connection_test,  ///< Progress and result of a manual connection test.
+    controller,  ///< Controller details, approval, or cancellation.
     directory_picker,  ///< Screenshot destination browser and local folder-name keyboard.
     screenshot_viewer,  ///< Local captures associated with the selected server and app.
     quit_progress,  ///< Authenticated host-app quit operation running in the background.
@@ -204,6 +205,35 @@ namespace app {
   };
 
   /**
+   * @brief A model-specific control that SDL exposes on the inspected gamepad.
+   */
+  struct ControllerButtonHint {
+    std::string label;  ///< Physical button name.
+    std::string iconAssetPath;  ///< Glyph path relative to the bundled assets.
+
+    /**
+     * @brief Compare all visible button information.
+     * @param left First button.
+     * @param right Second button.
+     * @return True when both entries display the same glyph and label.
+     */
+    friend bool operator==(const ControllerButtonHint &left, const ControllerButtonHint &right) {
+      return left.label == right.label && left.iconAssetPath == right.iconAssetPath;
+    }
+  };
+
+  /**
+   * @brief Controller workflow presented by the shell while platform work proceeds.
+   */
+  struct ControllerDialog {
+    std::string title;  ///< Dialog title.
+    std::vector<std::string> lines;  ///< Device details or operation progress.
+    std::vector<ui::MenuItem> actions;  ///< Available actions in display order.
+    std::string backAction;  ///< Action to dispatch on Back, or empty to close.
+    std::vector<ControllerButtonHint> extraButtons;  ///< Mapped extra controls displayed in device details.
+  };
+
+  /**
    * @brief Content shown by the destructive-action confirmation dialog.
    */
   struct ConfirmationDialogState {
@@ -240,7 +270,8 @@ namespace app {
    */
   struct ShellState {
     ScreenId activeScreen = ScreenId::hosts;  ///< Screen currently shown by the shell.
-    input::UiInputDevice inputDevice = input::UiInputDevice::gamepad;  ///< Last intentional UI input, used for contextual helper glyphs.
+    input::UiInputDevice inputDevice = input::UiInputDevice::none;  ///< Last intentional UI input, used for contextual helpers.
+    input::GamepadGlyphs gamepadGlyphs = input::GamepadGlyphs::generic;  ///< Artwork for the gamepad driving the shell.
     bool overlayVisible = false;  ///< True when the diagnostics overlay is visible.
     bool shouldExit = false;  ///< True when the application should terminate.
     std::size_t overlayScrollOffset = 0U;  ///< Scroll offset used by long overlay content.
@@ -494,6 +525,8 @@ namespace app {
     PairingDraft pairingDraft;  ///< Draft state for the active pairing workflow.
     ModalState modal;  ///< Context modal currently stacked over the shell.
     SettingsState settings;  ///< Settings, log viewer, and saved-file workflow state.
+    std::vector<ui::MenuItem> controllerOptions;  ///< Connected SDL controllers and available management commands.
+    ControllerDialog controllerDialog;  ///< Current controller workflow content.
     DirectoryPickerState directoryPicker;  ///< Pending screenshot-directory workflow.
     ScreenshotViewerState screenshotViewer;  ///< Local app screenshot library, released when browsing ends.
     AppQuitState appQuit;  ///< Retained target for a confirmed host-app quit operation.
@@ -518,6 +551,7 @@ namespace app {
    * @brief Network and browsing requests emitted by one command update.
    */
   struct AppRequestUpdate {
+    std::string controllerAction;  ///< Local controller management action to dispatch.
     bool connectionTestRequested = false;  ///< True when a manual host connection test should run.
     std::string connectionTestAddress;  ///< Host address that should be tested.
     uint16_t connectionTestPort = 0;  ///< Host port that should be tested.
@@ -537,6 +571,28 @@ namespace app {
     bool screenshotDeleteRequested = false;  ///< Delete the selected capture after confirmation.
     bool quitAppRequested = false;  ///< Start the retained host-app quit request in a background task.
   };
+
+  /**
+   * @brief Update controller rows while preserving focus on the same device or action.
+   * @param state Client state containing the settings menu.
+   * @param options Current controller rows.
+   * @return True when the displayed data changed.
+   */
+  bool set_controller_options(ClientState &state, std::vector<ui::MenuItem> options);
+
+  /**
+   * @brief Show or update the local controller dialog, preserving focus for progress-only changes.
+   * @param state Client state containing the modal.
+   * @param dialog Controller dialog content.
+   * @return True when the displayed data changed.
+   */
+  bool show_controller_dialog(ClientState &state, ControllerDialog dialog);
+
+  /**
+   * @brief Close the controller modal if it is still open.
+   * @param state Client state containing the modal.
+   */
+  void close_controller_dialog(ClientState &state);
 
   /**
    * @brief Persistence and cleanup side effects emitted by one command update.

@@ -16,11 +16,13 @@
 #include <Limelight.h>
 
 // local includes
+#include "src/input/shell_controller.h"
 #include "src/logging/log_file.h"
 #include "src/logging/logger.h"
 #include "src/streaming/ffmpeg_stream_backend.h"
 #include "src/ui/asset_path.h"
 #include "src/ui/brand_colors.h"
+#include "src/ui/controller_glyphs.h"
 #include "src/ui/dialog_surface.h"
 #include "src/ui/sdl_render.h"
 #include "src/ui/shell_layout.h"
@@ -108,7 +110,6 @@ namespace {
         return RS_CLK_FLAG;
       case SDL_GAMEPAD_BUTTON_GUIDE:
         return SPECIAL_FLAG;
-#ifdef SUNSHINE_NATIVE_CLIENT
       case SDL_GAMEPAD_BUTTON_MISC1:
         return MISC_FLAG;
       case SDL_GAMEPAD_BUTTON_TOUCHPAD:
@@ -121,13 +122,11 @@ namespace {
         return PADDLE3_FLAG;
       case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2:
         return PADDLE4_FLAG;
-#endif
       default:
         return 0;
     }
   }
 
-#ifdef SUNSHINE_NATIVE_CLIENT
   /**
    * @brief Translate SDL battery state and send it to the host.
    * @param slot Host controller slot.
@@ -208,7 +207,6 @@ namespace {
     const auto power = SDL_GetGamepadPowerInfo(pad, &percentage);
     send_gamepad_battery(packet.slot, power, percentage);
   }
-#endif
 
   /**
    * @brief Cache the raw buttons bound to the three menu shortcut buttons.
@@ -394,14 +392,12 @@ namespace streaming {
 
   StreamControls::StreamControls():
       router_([this](const input::StreamPacket &packet) {
-#ifdef SUNSHINE_NATIVE_CLIENT
         if (packet.type == input::StreamPacketType::arrival) {
           if (SDL_Gamepad *pad = SDL_GetGamepadFromID(router_.slot_device(packet.slot)); pad != nullptr) {
             send_gamepad_arrival(packet, pad);
             return;
           }
         }
-#endif
         auto outgoing = packet;
         if (packet.type == input::StreamPacketType::controller && packet.slot >= 0 && packet.slot < 4) {
           latestHostController_[packet.slot] = packet.controller;
@@ -413,7 +409,6 @@ namespace streaming {
       }) {
   }
 
-#ifdef SUNSHINE_NATIVE_CLIENT
   int StreamControls::gamepad_slot(SDL_JoystickID device) const {
     for (int slot = 0; slot < static_cast<int>(devices_.size()); ++slot) {
       if (router_.slot_device(slot) == device) {
@@ -506,7 +501,6 @@ namespace streaming {
       }
     }
   }
-#endif
 
   StreamControls::~StreamControls() {
     close();
@@ -555,12 +549,10 @@ namespace streaming {
     panel_.icons.clear();
     for (auto &device : devices_) {
       if (device.handle != nullptr) {
-#ifdef SUNSHINE_NATIVE_CLIENT
         SDL_RumbleGamepad(device.handle, 0, 0, 0);
         SDL_RumbleGamepadTriggers(device.handle, 0, 0, 0);
         SDL_SetGamepadSensorEnabled(device.handle, SDL_SENSOR_ACCEL, false);
         SDL_SetGamepadSensorEnabled(device.handle, SDL_SENSOR_GYRO, false);
-#endif
         SDL_CloseGamepad(device.handle);
       }
       device = {};
@@ -606,7 +598,6 @@ namespace streaming {
 
   SDL_Gamepad *StreamControls::take_controller_for_shell() {
     poll();
-#ifdef SUNSHINE_NATIVE_CLIENT
     // The shell retains the SDL handle, so closing the stream cannot clear feedback for it.
     for (auto &device : devices_) {
       if (device.handle != nullptr) {
@@ -616,7 +607,6 @@ namespace streaming {
         SDL_SetGamepadSensorEnabled(device.handle, SDL_SENSOR_GYRO, false);
       }
     }
-#endif
     for (auto &device : devices_) {
       if (device.handle != nullptr && (device.sample.buttonFlags != 0 || device.sample.leftTrigger != 0 || device.sample.rightTrigger != 0)) {
         return std::exchange(device.handle, nullptr);
@@ -655,6 +645,9 @@ namespace streaming {
     controls_.navigation_.pageTriggerDown = false;
     controls_.navigation_.dockTriggerDown = false;
     controls_.navigation_.inputDevice = device < 0 ? input::UiInputDevice::keyboard : input::UiInputDevice::gamepad;
+    if (device >= 0) {
+      controls_.navigation_.gamepadGlyphs = input::gamepad_glyphs(SDL_GetGamepadFromID(device));
+    }
     controls_.router_.set_captured(true);
     controls_.navigation_.armed = false;
     controls_.panel_.dirty = true;
@@ -857,15 +850,35 @@ namespace streaming {
   }
 
   void StreamControls::EventHandler::note_gamepad_activity(const SDL_Event &event) const {
+    if (!controls_.visible()) {
+      return;
+    }
+    auto &navigation = controls_.navigation_;
+    const bool pointerActivity =
+      (event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which != SDL_TOUCH_MOUSEID && (event.motion.xrel != 0 || event.motion.yrel != 0)) ||
+      (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.which != SDL_TOUCH_MOUSEID) ||
+      (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.which != SDL_TOUCH_MOUSEID) ||
+      event.type == SDL_EVENT_FINGER_DOWN;
+    if (pointerActivity && navigation.inputDevice != input::UiInputDevice::none) {
+      navigation.inputDevice = input::UiInputDevice::none;
+      navigation.keyboard.reset();
+      navigation.controller.reset();
+      controls_.panel_.dirty = true;
+    }
     const bool triggerAxis = event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
     const bool gamepadActivity = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (triggerAxis ? event.gaxis.value >= 16000 : std::abs(static_cast<int>(event.gaxis.value)) >= input::StreamMenu::WHEEL_DEADZONE));
-    if (controls_.visible() && gamepadActivity && controls_.menu_.owner < 0) {
-      controls_.menu_.owner = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? event.gbutton.which : event.gaxis.which;
-    }
-    if (controls_.visible() && gamepadActivity && controls_.navigation_.inputDevice != input::UiInputDevice::gamepad) {
-      controls_.navigation_.inputDevice = input::UiInputDevice::gamepad;
-      controls_.navigation_.keyboard.reset();
-      controls_.panel_.dirty = true;
+    if (gamepadActivity) {
+      const auto instance = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? event.gbutton.which : event.gaxis.which;
+      if (SDL_Gamepad *gamepad = SDL_GetGamepadFromID(instance); gamepad != nullptr && (navigation.armed || controls_.menu_.owner == instance) && (controls_.menu_.owner != instance || navigation.inputDevice != input::UiInputDevice::gamepad)) {
+        controls_.menu_.owner = instance;
+        navigation.inputDevice = input::UiInputDevice::gamepad;
+        navigation.gamepadGlyphs = input::gamepad_glyphs(gamepad);
+        navigation.keyboard.reset();
+        navigation.controller.reset();
+        navigation.pageTriggerDown = false;
+        navigation.dockTriggerDown = false;
+        controls_.panel_.dirty = true;
+      }
     }
     if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
       keyboard_trigger(event.gaxis);
@@ -1151,6 +1164,11 @@ namespace streaming {
     if (controls_.menu_.owner == instance) {
       controls_.menu_.owner = -1;
       controls_.navigation_.armed = true;
+      if (controls_.navigation_.inputDevice == input::UiInputDevice::gamepad) {
+        controls_.navigation_.inputDevice = input::UiInputDevice::none;
+        controls_.navigation_.controller.reset();
+        controls_.panel_.dirty = true;
+      }
     }
     for (auto &device : controls_.devices_) {
       if (device.handle != nullptr && SDL_GetGamepadID(device.handle) == instance) {
@@ -1163,11 +1181,9 @@ namespace streaming {
   }
 
   bool StreamControls::EventHandler::handle_event(const SDL_Event &event, FfmpegStreamBackend &backend, bool active, bool &statisticsEnabled) const {
-#ifdef SUNSHINE_NATIVE_CLIENT
     if (active && controls_.focused_ && !controls_.visible()) {
       controls_.forward_gamepad_event(event);
     }
-#endif
     note_gamepad_activity(event);
     switch (event.type) {
       case SDL_EVENT_GAMEPAD_ADDED:
@@ -1180,6 +1196,10 @@ namespace streaming {
         for (auto &device : controls_.devices_) {
           if (device.handle != nullptr && SDL_GetGamepadID(device.handle) == event.gdevice.which) {
             device.shortcuts = shortcut_bindings(device.handle);
+            if (controls_.menu_.owner == event.gdevice.which) {
+              controls_.navigation_.gamepadGlyphs = input::gamepad_glyphs(device.handle);
+              controls_.panel_.dirty = true;
+            }
           }
         }
         break;
@@ -1347,6 +1367,7 @@ namespace streaming {
     }
     // Sampling and transport enqueueing share one owner so capture cannot race a stale gameplay packet.
     navigation_.applied = false;
+    input::update_platform_gamepads();
     SDL_PumpEvents();
     bool stop = false;
     const bool wasVisible = visible();
@@ -1472,23 +1493,28 @@ namespace streaming {
     if (bounds.w <= 0 || bounds.h <= 0) {
       return;
     }
-    const bool keyboard = navigation_.inputDevice == input::UiInputDevice::keyboard;
+    const bool gamepad = navigation_.inputDevice == input::UiInputDevice::gamepad;
+    const auto legend = navigation_.inputDevice == input::UiInputDevice::keyboard ? std::string_view(key) : std::string_view();
     const int size = ui::control_hint_glyph_size(TTF_GetFontLineSkip(font), bounds.h, compact);
     int textWidth = 0;
     int textHeight = 0;
     TTF_GetStringSize(font, text, 0, &textWidth, &textHeight);
-    const int capWidth = std::min(bounds.w, keyboard ? std::max(size, static_cast<int>(std::char_traits<char>::length(key)) * size / 2 + 8) : size);
-    const int groupWidth = std::min(bounds.w, capWidth + 4 + textWidth);
+    const int glyphWidth = gamepad ? size : 0;
+    const int capWidth = std::min(bounds.w, legend.empty() ? glyphWidth : std::max(size, static_cast<int>(legend.size()) * size / 2 + 8));
+    const int gap = capWidth != 0 && textWidth != 0 ? 4 : 0;
+    const int groupWidth = std::min(bounds.w, capWidth + gap + textWidth);
     const int left = bounds.x + (bounds.w - groupWidth) / 2;
     SDL_Rect icon {left, bounds.y + (bounds.h - size) / 2, capWidth, size};
-    if (keyboard) {
+    if (!legend.empty()) {
       SDL_SetRenderDrawColor(renderer, 85, 85, 85, 255);
       ui::draw_rect(renderer, icon);
-      panel_.label(renderer, font, key, {icon.x + 2, icon.y + 2, icon.w - 4, icon.h - 4}, {false, false, true});
-    } else {
-      panel_.render_icon(renderer, asset, icon);
+      panel_.label(renderer, font, legend.data(), {icon.x + 2, icon.y + 2, icon.w - 4, icon.h - 4}, {false, false, true});
+    } else if (gamepad) {
+      panel_.render_icon(renderer, ui::gamepad_glyph_asset(asset, navigation_.gamepadGlyphs).c_str(), icon);
     }
-    panel_.label(renderer, font, text, {left + capWidth + 4, bounds.y, std::max(1, groupWidth - capWidth - 4), bounds.h}, {false, false, true});
+    if (textWidth > 0) {
+      panel_.label(renderer, font, text, {left + capWidth + gap, bounds.y, std::max(1, groupWidth - capWidth - gap), bounds.h}, {false, false, true});
+    }
   }
 
   void StreamControls::render_keyboard_key(SDL_Renderer *renderer, TTF_Font *font, int i, SDL_Rect key) {
@@ -1516,30 +1542,30 @@ namespace streaming {
     const char *shortcutKey = "";
     switch (cell.key) {
       case input::StreamMenu::KEYBOARD_PAGE_KEY:
-        shortcutIcon = "button-lt.svg";
+        shortcutIcon = "lt.svg";
         shortcutKey = "Tab";
         break;
       case 47:
-        shortcutIcon = "button-x.svg";
+        shortcutIcon = "west.svg";
         text = "Bksp";
         break;
       case 57:
-        shortcutIcon = "button-lb.svg";
+        shortcutIcon = "lb.svg";
         text = "<";
         break;
       case 59:
-        shortcutIcon = "button-rb.svg";
+        shortcutIcon = "rb.svg";
         text = ">";
         break;
       case input::StreamMenu::KEYBOARD_CAPS_KEY:
-        shortcutIcon = "button-left-stick.svg";
+        shortcutIcon = "left-stick-click.svg";
         shortcutKey = "Caps";
         break;
       case 44:
-        shortcutIcon = "button-y.svg";
+        shortcutIcon = "north.svg";
         break;
       case 46:
-        shortcutIcon = "button-start.svg";
+        shortcutIcon = "start.svg";
         text = "Enter";
         break;
       default:
@@ -1618,7 +1644,7 @@ namespace streaming {
     const int line = TTF_GetFontLineSkip(font) + 8;
     const int footerY = padding + header + input::StreamMenu::KEYBOARD_ROWS * rowHeight + 4;
     const int footerHeight = std::min(line + 4, height - footerY);
-    const std::array<const char *, 4> assets {"button-a.svg", "button-b.svg", "button-right-stick.svg", "button-rt.svg"};
+    const std::array<const char *, 4> assets {"south.svg", "east.svg", "right-stick-click.svg", "rt.svg"};
     const std::array<const char *, 4> keys {"Enter", "Esc", "Shift", "F2"};
     const std::array<const char *, 4> actions {"Select", "Back", menu_.shiftOnce ? "Shift: On" : "Shift", keyboardTop_ ? "Move down" : "Move up"};
     for (int i = 0; i < 4; ++i) {
@@ -1673,14 +1699,23 @@ namespace streaming {
       rasterize_menu_wheel({static_cast<std::uint8_t *>(panel->pixels), static_cast<std::size_t>(panel->pitch) * height, panel->pitch, width, height}, {cx, cy, radius, selected}, sector);
       const VideoRectangle clip {group.x, group.y, group.w, group.h};
       rasterize_menu_wheel({static_cast<std::uint8_t *>(panel->pixels), static_cast<std::size_t>(panel->pitch) * height, panel->pitch, width, height}, {cx, cy, radius, selected}, -1, &clip);
-      panel_.render_icon(renderer, paint.index == 0 ? "button-left-stick.svg" : "button-right-stick.svg", {cx - line, cy - line, line * 2, line * 2}, &group);
+      if (navigation_.inputDevice == input::UiInputDevice::gamepad) {
+        const auto stick = ui::gamepad_glyph_asset(paint.index == 0 ? "left-stick.svg" : "right-stick.svg", navigation_.gamepadGlyphs);
+        panel_.render_icon(renderer, stick.c_str(), {cx - line, cy - line, line * 2, line * 2}, &group);
+      }
       const VideoRectangle area = wheel_sector_bounds(paint.geometry, sector);
       const int left = std::min(area.x, clip.x);
       const int top = std::min(area.y, clip.y);
       panel_.damage.push_back({left, top, std::max(area.x + area.width, clip.x + clip.width) - left, std::max(area.y + area.height, clip.y + clip.height) - top});
     }
-    constexpr std::array<const char *, 8> icons {"keyboard.svg", "mouse.svg", "scroll-text.svg", "log-out.svg", "button-guide.svg", "button-share.svg", "camera.svg", "chart-no-axes-combined.svg"};
-    panel_.render_icon(renderer, icons[paint.index * 4 + sector], {x + (labelWidth - iconSize) / 2, groupY, iconSize, iconSize});
+    constexpr std::array<const char *, 8> icons {"keyboard.svg", "mouse.svg", "scroll-text.svg", "log-out.svg", "gamepad-2.svg", "share-2.svg", "camera.svg", "chart-no-axes-combined.svg"};
+    const SDL_Rect iconBounds {x + (labelWidth - iconSize) / 2, groupY, iconSize, iconSize};
+    if (navigation_.inputDevice == input::UiInputDevice::gamepad && (action == input::StreamAction::guide || action == input::StreamAction::share)) {
+      const auto glyph = ui::gamepad_glyph_asset(action == input::StreamAction::guide ? "guide.svg" : "share.svg", navigation_.gamepadGlyphs);
+      panel_.render_icon(renderer, glyph.c_str(), iconBounds);
+    } else {
+      panel_.render_icon(renderer, icons[paint.index * 4 + sector], iconBounds);
+    }
     panel_.label(renderer, font, input::stream_action_label(action, mouseDevice_ >= 0, stats), {x, groupY + iconSize + 2, labelWidth, line * 2}, {false, false});
   }
 
@@ -1696,7 +1731,10 @@ namespace streaming {
       if (!focusOnly) {
         SDL_FlushRenderer(renderer);
         rasterize_menu_wheel(paint.target, paint.geometry);
-        panel_.render_icon(renderer, wheel == 0 ? "button-left-stick.svg" : "button-right-stick.svg", {cx - line, cy - line, line * 2, line * 2});
+        if (navigation_.inputDevice == input::UiInputDevice::gamepad) {
+          const auto stick = ui::gamepad_glyph_asset(wheel == 0 ? "left-stick.svg" : "right-stick.svg", navigation_.gamepadGlyphs);
+          panel_.render_icon(renderer, stick.c_str(), {cx - line, cy - line, line * 2, line * 2});
+        }
       }
       for (int sector = 0; sector < 4; ++sector) {
         if (focusOnly && wheel * 4 + sector != panel_.selection && wheel * 4 + sector != static_cast<int>(menu_.selected)) {
@@ -1706,7 +1744,7 @@ namespace streaming {
       }
     }
     const bool keyboardHints = navigation_.inputDevice == input::UiInputDevice::keyboard;
-    const std::array<const char *, 4> assets {"button-left-stick.svg", "button-right-stick.svg", "button-a.svg", "button-b.svg"};
+    const std::array<const char *, 4> assets {"left-stick.svg", "right-stick.svg", "south.svg", "east.svg"};
     const std::array<const char *, 4> keys {"Arrows", "Tab", "Enter", "Esc"};
     const std::array<const char *, 4> actions {keyboardHints ? "Select" : "Left wheel", keyboardHints ? "Next" : "Right wheel", "Choose", "Resume"};
     for (int i = 0; !focusOnly && i < 4; ++i) {
@@ -1752,8 +1790,8 @@ namespace streaming {
     if (panel_.logs.empty()) {
       panel_.label(renderer, font, "No retained log entries.", {card.x + 16, card.y + line * 2, card.w - 32, line}, {false, false});
     }
-    render_hint(renderer, font, "button-left-stick.svg", "Arrows", menu_.logOffset == 0 ? "Live / scroll" : "Scroll", {card.x + 8, card.y + card.h - line - 12, card.w / 2 - 16, line});
-    render_hint(renderer, font, "button-b.svg", "Esc", "Back", {card.x + card.w / 2, card.y + card.h - line - 12, card.w / 2 - 16, line});
+    render_hint(renderer, font, "left-stick.svg", "Arrows", menu_.logOffset == 0 ? "Live / scroll" : "Scroll", {card.x + 8, card.y + card.h - line - 12, card.w / 2 - 16, line});
+    render_hint(renderer, font, "east.svg", "Esc", "Back", {card.x + card.w / 2, card.y + card.h - line - 12, card.w / 2 - 16, line});
   }
 
   void StreamControls::render_exit_confirmation(SDL_Renderer *renderer, TTF_Font *font, int width, int height) {
@@ -1764,7 +1802,7 @@ namespace streaming {
     ui::draw_dialog_surface(renderer, card);
     panel_.label(renderer, font, "Exit stream?", {card.x + 20, card.y + 28, card.w - 40, line}, {false, false});
     panel_.label(renderer, font, "Disconnect keeps the app running. Quit app closes it on the PC; unsaved progress may be lost.", {card.x + 20, card.y + 28 + line, card.w - 40, line * 2}, {false, false});
-    constexpr std::array<const char *, 3> buttons {"button-b.svg", "button-a.svg", "button-x.svg"};
+    constexpr std::array<const char *, 3> buttons {"east.svg", "south.svg", "west.svg"};
     constexpr std::array<const char *, 3> keys {"Esc", "Enter", "Q"};
     constexpr std::array<const char *, 3> labels {"Cancel", "Disconnect", "Quit app"};
     for (int i = 0; i < 3; ++i) {
@@ -1830,7 +1868,7 @@ namespace streaming {
       return false;
     }
     const auto &renderer = panel_.renderer;
-    const PanelContent content {font, navigation_.inputDevice, menu_.page, menu_.keyboardLayout, menu_.modifiers, menu_.caps, menu_.shiftOnce, stats, mouseDevice_, keyboardTop_, panel_.message};
+    const PanelContent content {font, navigation_.inputDevice, navigation_.gamepadGlyphs, menu_.page, menu_.keyboardLayout, menu_.modifiers, menu_.caps, menu_.shiftOnce, stats, mouseDevice_, keyboardTop_, panel_.message};
     const bool focusOnly = panel_.content && *panel_.content == content && (keyboard || menu_.page == input::StreamMenuPage::radial);
     if (focusOnly && panel_.selection == (keyboard ? menu_.keyIndex : static_cast<int>(menu_.selected))) {
       panel_.dirty = false;

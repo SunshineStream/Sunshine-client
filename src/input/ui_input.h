@@ -22,8 +22,27 @@ namespace input {
    * @brief Device whose intentional input most recently controlled the UI.
    */
   enum class UiInputDevice {
+    none,  ///< Show action labels without device-specific hints.
     gamepad,  ///< Show controller button glyphs.
     keyboard,  ///< Show keyboard keycaps.
+  };
+
+  /**
+   * @brief Physical button artwork used by the controller driving the UI.
+   */
+  enum class GamepadGlyphs {
+    generic,  ///< Positional face indicators for an unidentified layout.
+    xbox_original,  ///< Original Xbox controllers with White and Black buttons.
+    xbox360,  ///< Xbox 360 layout with Back and Start.
+    xbox_one_series,  ///< Xbox One and Series layout with View and Menu.
+    dualshock4,  ///< DualShock 4 layout with Share and Options.
+    dualsense,  ///< DualSense layout with Create and Options.
+    switch_pro,  ///< Nintendo Switch Pro layout with minus and plus.
+    switch_2_pro,  ///< Nintendo Switch 2 Pro layout and styling.
+    steam_controller_2,  ///< Second-generation Steam Controller layout.
+    gamecube,  ///< Original GameCube controls.
+    gamecube_switch_2,  ///< GameCube controls with the additional Switch 2 buttons.
+    dualshock3,  ///< Earlier PlayStation face legends with Back and Start.
   };
 
   /**

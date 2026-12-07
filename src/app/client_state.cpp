@@ -139,7 +139,11 @@ namespace {
       case app::SettingsCategory::audio:
         return "Choose where stream audio plays and how the Xbox mixes it.";
       case app::SettingsCategory::input:
-        return "Input options will live here when controller and navigation customization is added.";
+#ifdef SUNSHINE_NATIVE_CLIENT
+        return "View gamepads detected by SDL. Pair Bluetooth controllers in your device's system settings.";
+#else
+        return "View connected gamepads and available controller options.";
+#endif
       case app::SettingsCategory::storage:
         return "Choose the folder used to save stream screenshots.";
       case app::SettingsCategory::reset:
@@ -749,9 +753,7 @@ namespace {
           {"screenshot-directory", "Screenshot Folder: " + (state.settings.controls.screenshotDirectory.empty() ? std::string("Default") : state.settings.controls.screenshotDirectory), "Choose or create a folder for stream screenshots. Default: " + startup::default_storage_path("screenshots"), true},
         };
       case app::SettingsCategory::input:
-        return {
-          {"input-placeholder", "Input settings are not implemented yet", "Input-specific options are planned, but there are no adjustable controller settings in this build yet.", true},
-        };
+        return state.controllerOptions;
       case app::SettingsCategory::reset:
         {
           std::vector<ui::MenuItem> items = {
@@ -908,6 +910,8 @@ namespace {
         return app::selected_app(state) != nullptr && app::selected_app(state)->running ? 5U : 4U;
       case app::ModalId::confirmation:
         return 2U;
+      case app::ModalId::controller:
+        return state.controllerDialog.actions.size();
       case app::ModalId::directory_picker:
         return state.directoryPicker.folders.size() + 4U;
       case app::ModalId::none:
@@ -1730,6 +1734,11 @@ namespace {
         return true;
       case app::ModalId::confirmation:
         return handle_confirmation_modal_activation(state, update);
+      case app::ModalId::controller:
+        if (update != nullptr && state.modal.selectedActionIndex < state.controllerDialog.actions.size()) {
+          update->requests.controllerAction = state.controllerDialog.actions[state.modal.selectedActionIndex].id;
+        }
+        return true;
       case app::ModalId::host_actions:
         return handle_host_actions_modal_activation(state, update);
       case app::ModalId::app_actions:
@@ -1914,6 +1923,19 @@ namespace {
   }
 
   /**
+   * @brief Dispatch a controller dialog's Back action or close the current dialog.
+   * @param state Current dialog and shell state.
+   * @param update Receives the requested action or modal closure.
+   */
+  void back_from_modal(app::ClientState &state, app::AppUpdate *update) {
+    if (state.modal.id == app::ModalId::controller && !state.controllerDialog.backAction.empty() && update != nullptr) {
+      update->requests.controllerAction = state.controllerDialog.backAction;
+      return;
+    }
+    close_modal_and_mark_closed(state, update);
+  }
+
+  /**
    * @brief Route local dialog input before allowing the underlying screen to navigate.
    * @param state Current dialog and shell state.
    * @param command Abstract controller or keyboard input.
@@ -1962,7 +1984,7 @@ namespace {
     }
 
     if (command == input::UiCommand::back) {
-      close_modal_and_mark_closed(state, update);
+      back_from_modal(state, update);
       return true;
     }
 
@@ -2013,6 +2035,39 @@ namespace {
 }  // namespace
 
 namespace app {
+  bool set_controller_options(ClientState &state, std::vector<ui::MenuItem> options) {
+    if (state.controllerOptions == options) {
+      return false;
+    }
+    state.controllerOptions = std::move(options);
+    if (state.shell.activeScreen == ScreenId::settings && state.settings.selectedCategory == SettingsCategory::input) {
+      rebuild_settings_detail_menu(state);
+    }
+    return true;
+  }
+
+  bool show_controller_dialog(ClientState &state, ControllerDialog dialog) {
+    if (state.modal.id == ModalId::controller) {
+      const auto &current = state.controllerDialog;
+      if (dialog.title == current.title && dialog.actions == current.actions && dialog.backAction == current.backAction) {
+        if (dialog.lines == current.lines && dialog.extraButtons == current.extraButtons) {
+          return false;
+        }
+      } else {
+        state.modal.selectedActionIndex = 0;
+      }
+    } else {
+      open_modal(state, ModalId::controller);
+    }
+    state.controllerDialog = std::move(dialog);
+    return true;
+  }
+
+  void close_controller_dialog(ClientState &state) {
+    if (state.modal.id == ModalId::controller) {
+      close_modal(state);
+    }
+  }
 
   void show_notification(ClientState &state, NotificationKind kind, std::string title, std::string message, std::uint32_t autoDismissMilliseconds) {
     if (message.empty()) {
@@ -2757,6 +2812,10 @@ namespace app {
     }
 
     update->navigation.activatedItemId = detailUpdate.activatedItemId;
+    if (state.settings.selectedCategory == SettingsCategory::input) {
+      update->requests.controllerAction = detailUpdate.activatedItemId;
+      return;
+    }
     if (detailUpdate.activatedItemId == "view-log-file") {
       update->requests.logViewRequested = true;
       return;

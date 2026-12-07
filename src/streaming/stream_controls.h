@@ -119,7 +119,6 @@ namespace streaming {
      * @return True when the user confirms quit or closes the application window.
      */
     bool pump(FfmpegStreamBackend &backend, TTF_Font *font, int width, int height, bool active, bool &statisticsEnabled);
-#ifdef SUNSHINE_NATIVE_CLIENT
     /**
      * @brief Apply host feedback to the local SDL device in a protocol slot.
      * @param slot Host controller number.
@@ -141,7 +140,6 @@ namespace streaming {
      * @param rgb Packed red, green and blue values.
      */
     void set_controller_led(unsigned int slot, std::uint32_t rgb);
-#endif
     /**
      * @brief Check whether a local screen currently owns the video overlay.
      * @return True while the radial menu, keyboard, log viewer or confirmation is visible.
@@ -176,13 +174,10 @@ namespace streaming {
       input::StreamExitChord chord;  ///< Event-order chord detection.
       input::ControllerState sample {};  ///< Latest sampled state.
       bool chordDown = false;  ///< Chord edge latch.
-#ifdef SUNSHINE_NATIVE_CLIENT
       std::array<std::uint16_t, 2> motionRate {};  ///< Accelerometer and gyro rates requested by the host.
       std::array<Uint64, 2> lastMotionTimestamp {};  ///< Last event timestamp forwarded per sensor.
-#endif
     };
 
-#ifdef SUNSHINE_NATIVE_CLIENT
     /**
      * @brief Forward controller touch, sensor and battery events for an active stream.
      * @param event SDL event consumed by the input pump.
@@ -195,7 +190,6 @@ namespace streaming {
      * @return Host slot, or -1 when the device has yet to connect.
      */
     int gamepad_slot(SDL_JoystickID device) const;
-#endif
 
     /**
      * @brief Publish local controls or capture feedback through the shared overlay.
@@ -465,7 +459,7 @@ namespace streaming {
     /**
      * @brief Content dependencies other than the focused key or wheel sector.
      */
-    using PanelContent = std::tuple<TTF_Font *, input::UiInputDevice, input::StreamMenuPage, int, int, bool, bool, bool, std::int64_t, bool, std::string>;
+    using PanelContent = std::tuple<TTF_Font *, input::UiInputDevice, input::GamepadGlyphs, input::StreamMenuPage, int, int, bool, bool, bool, std::int64_t, bool, std::string>;
 
     /**
      * @brief Input ownership, release gates and local navigation timing.
@@ -475,7 +469,8 @@ namespace streaming {
       input::DirectionNavigation controller;  ///< Immediate direction changes with the shared repeat interval.
       bool applied = false;  ///< Queued events and the polling sample can advance focus only once per input pass.
       bool neutralRequired = false;  ///< Release wheel navigation before moving around a newly opened page.
-      input::UiInputDevice inputDevice = input::UiInputDevice::gamepad;  ///< Device used by local helper text.
+      input::UiInputDevice inputDevice = input::UiInputDevice::none;  ///< Device used by local helper text.
+      input::GamepadGlyphs gamepadGlyphs = input::GamepadGlyphs::generic;  ///< Artwork for the gamepad driving the overlay.
       bool armed = false;  ///< Opening buttons have been released.
       bool pageTriggerDown = false;  ///< Edge latch for the left-trigger keyboard layout shortcut.
       bool dockTriggerDown = false;  ///< Edge latch for right-trigger keyboard docking.

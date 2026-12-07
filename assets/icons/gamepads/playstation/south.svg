@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="45 45 422 422">
+  <!--Adapted from Cross by Zacksly. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/. Color and viewport adapted for Sunshine.-->
+  <circle cx="256" cy="256" r="166.22" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="23" />
+  <line x1="171.26" y1="345.09" x2="343.46" y2="172.89" fill="none" stroke="#9EBDFF" stroke-miterlimit="10" stroke-width="29" />
+  <line x1="343.46" y1="345.09" x2="171.26" y2="172.89" fill="none" stroke="#9EBDFF" stroke-miterlimit="10" stroke-width="29" />
+</svg>

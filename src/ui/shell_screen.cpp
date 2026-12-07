@@ -4388,17 +4388,17 @@ namespace {
     const int innerWidth = dialogWidth - padding * 2;
     const int statusIconSize = modal.iconAssetPath.empty() ? 0 : std::max(28, TTF_GetFontLineSkip(titleFont));
     const int titleHeight = std::max(TTF_GetFontLineSkip(titleFont), statusIconSize) + 18;
-    const std::vector<ui::ShellFooterAction> defaultActions = modal.actions.empty() ?
-                                                                std::vector<ui::ShellFooterAction> {{"close", "Close", "icons\\button-b.svg", {}, false}} :
-                                                                std::vector<ui::ShellFooterAction> {{"select", "Select", "icons\\button-a.svg", {}, true}, {"back", "Back", "icons\\button-b.svg", {}, false}};
-    const auto &footerActions = modal.footerActions.empty() ? defaultActions : modal.footerActions;
+    const auto &footerActions = modal.footerActions;
     const int hintHeight = measure_footer_actions_height(smallFont, footerActions, innerWidth, hints);
     const int footerHeight = std::max({40, TTF_GetFontLineSkip(smallFont) + 18, hintHeight});
+    const FooterHintStyle buttonStyle {hints.glyphSize, true};
+    const int buttonHeight = measure_footer_actions_height(smallFont, modal.controllerButtons, innerWidth, buttonStyle);
+    const int buttonSpace = buttonHeight > 0 ? buttonHeight + 12 : 0;
     const int rowHeight = std::max(36, TTF_GetFontLineSkip(bodyFont) + 16);
     const int lineGap = modal.compactBody ? 3 : 8;
     const int textHeight = measure_body_lines_height(smallFont, modal.lines, innerWidth, lineGap);
     const int actionsHeight = static_cast<int>(modal.actions.size()) * (rowHeight + 6);
-    const SDL_Rect bounds = sdl_rect(ui::calculate_shell_dialog(width, height, dialogWidth, padding * 2 + titleHeight + textHeight + actionsHeight + footerHeight + (modal.compactBody ? 22 : 20)));
+    const SDL_Rect bounds = sdl_rect(ui::calculate_shell_dialog(width, height, dialogWidth, padding * 2 + titleHeight + textHeight + actionsHeight + buttonSpace + footerHeight + (modal.compactBody ? 22 : 20)));
     fill_rect(renderer, {0, 0, width, height}, 0, 0, 0, 0xA0);
     render_dialog_surface(renderer, bounds);
     const int titleInset = statusIconSize == 0 ? 0 : statusIconSize + 12;
@@ -4410,11 +4410,12 @@ namespace {
     }
     const int footerY = bounds.y + bounds.h - padding - footerHeight;
     int cursorY = bounds.y + padding + titleHeight + 10;
+    const int buttonTop = std::max(cursorY, footerY - buttonSpace);
     // Reserve the directory path / dialog guidance before sizing a scrolling
     // action list, so a large folder cannot push its own breadcrumb offscreen.
-    const int availableHeight = std::max(0, footerY - cursorY - 12);
+    const int availableHeight = std::max(0, buttonTop - cursorY - 12);
     const int actionSpace = std::min(actionsHeight, std::max(0, availableHeight - std::min(textHeight, availableHeight / 3)));
-    const int textBottom = footerY - actionSpace - 12;
+    const int textBottom = buttonTop - actionSpace - 12;
     for (const auto &line : modal.lines) {
       int drawnHeight = 0;
       if (!render_bounded_text(renderer, smallFont, line, MUTED, {bounds.x + padding, cursorY, innerWidth, textBottom - cursorY}, &drawnHeight)) {
@@ -4422,12 +4423,15 @@ namespace {
       }
       cursorY += drawnHeight + lineGap;
     }
-    const SDL_Rect rows {bounds.x + padding, cursorY + 4, innerWidth, footerY - cursorY - 12};
+    const SDL_Rect rows {bounds.x + padding, cursorY + 4, innerWidth, buttonTop - cursorY - 12};
     if (folder != nullptr) {
       folder->rows = rows;
       folder->rowHeight = rowHeight;
     }
     if (!modal.actions.empty() && !render_action_rows(renderer, bodyFont, modal.actions, rows, rowHeight, {assetCache, true, folder})) {
+      return false;
+    }
+    if (buttonHeight > 0 && !render_footer_actions(renderer, smallFont, assetCache, modal.controllerButtons, {bounds.x + padding, buttonTop, innerWidth, footerY - buttonTop - 12}, buttonStyle)) {
       return false;
     }
     if (modal.streamStartupStep.has_value()) {
@@ -5030,7 +5034,7 @@ namespace {
         draw_rect(renderer, modalRect, ACCENT.r, ACCENT.g, ACCENT.b);
         render_text_line_simple(renderer, bodyFont, "Log File", ACCENT, modalRect.x + 16, modalRect.y + 16, modalRect.w - 32);
         render_text_line_simple(renderer, smallFont, "The full log viewer could not be rendered safely.", TEXT, modalRect.x + 16, modalRect.y + 54, modalRect.w - 32);
-        render_text_line_simple(renderer, smallFont, (viewModel.modal.footerActions.empty() || viewModel.modal.footerActions.back().keyLabel.empty() ? "Press B to close." : "Press Esc to close."), MUTED, modalRect.x + 16, modalRect.y + 54 + TTF_GetFontLineSkip(smallFont) + 8, modalRect.w - 32);
+        render_footer_actions(renderer, smallFont, assetCache, viewModel.modal.footerActions, {modalRect.x + 16, modalRect.y + 54 + TTF_GetFontLineSkip(smallFont) + 8, modalRect.w - 32, modalRect.h / 2}, hints);
       }
     } else if (viewModel.modal.visible && !render_shell_dialog(renderer, fonts, assetCache, viewModel.modal, screenWidth, screenHeight, folderBrowser ? folder : nullptr)) {
       return false;
@@ -5368,7 +5372,7 @@ namespace {
     if (event.which == SDL_TOUCH_MOUSEID) {
       return input::UiCommand::none;
     }
-    set_shell_input_device(state, inputState, input::UiInputDevice::keyboard);
+    set_shell_input_device(state, inputState, input::UiInputDevice::none);
     switch (event.button) {
       case SDL_BUTTON_LEFT:
         return input::UiCommand::activate;
@@ -5382,6 +5386,88 @@ namespace {
   }
 
 #endif
+
+  /**
+   * @brief Transfer shell navigation and hints to an intentional gamepad input.
+   * @param state Current shell input source.
+   * @param inputState Held input belonging to the previous source.
+   * @param controller Owned shell gamepad slot.
+   * @param instance SDL event source.
+   * @return True when the event belongs to the selected controller.
+   */
+  bool select_shell_gamepad(app::ClientState &state, ShellInputState *inputState, SDL_Gamepad **controller, SDL_JoystickID instance) {
+    const bool changing = *controller == nullptr || SDL_GetGamepadID(*controller) != instance;
+    if (!input::use_shell_controller(controller, instance)) {
+      return false;
+    }
+    if (changing) {
+      reset_shell_input_state(inputState);
+    }
+    if (changing || state.shell.inputDevice != input::UiInputDevice::gamepad) {
+      state.shell.gamepadGlyphs = input::gamepad_glyphs(*controller);
+    }
+    set_shell_input_device(state, inputState, input::UiInputDevice::gamepad);
+    return true;
+  }
+
+  /**
+   * @brief Route SDL gamepad events and update the controller used by contextual hints.
+   * @param state Reducer state and current input device.
+   * @param event SDL gamepad event to process.
+   * @param controller Owned primary controller reference.
+   * @param inputState Controller hold timers.
+   * @return Initial command from the event, or none for lifecycle and release events.
+   */
+  input::UiCommand handle_shell_gamepad_event(
+    app::ClientState &state,
+    const SDL_Event &event,
+    SDL_Gamepad **controller,
+    ShellInputState *inputState
+  ) {
+    switch (event.type) {
+      case SDL_EVENT_GAMEPAD_ADDED:
+        handle_controller_device_added(controller, event.gdevice, inputState);
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_REMOVED:
+        if (should_close_removed_controller(*controller, event.gdevice) && state.shell.inputDevice == input::UiInputDevice::gamepad) {
+          set_shell_input_device(state, inputState, input::UiInputDevice::none);
+        }
+        handle_controller_device_removed(controller, event.gdevice, inputState);
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_REMAPPED:
+        if (should_close_removed_controller(*controller, event.gdevice)) {
+          state.shell.gamepadGlyphs = input::gamepad_glyphs(*controller);
+        }
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (translate_controller_button(event.gbutton.button) != input::UiCommand::none && select_shell_gamepad(state, inputState, controller, event.gbutton.which)) {
+          return handle_controller_button_down_event(event.gbutton, state, inputState);
+        }
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        if (state.shell.inputDevice == input::UiInputDevice::gamepad && *controller != nullptr && SDL_GetGamepadID(*controller) == event.gbutton.which) {
+          return handle_controller_button_up_event(event.gbutton, inputState);
+        }
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        {
+          const auto axis = event.gaxis.axis;
+          const bool trigger = axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+          if (inputState == nullptr || (!trigger && axis != SDL_GAMEPAD_AXIS_LEFTX && axis != SDL_GAMEPAD_AXIS_LEFTY)) {
+            return input::UiCommand::none;
+          }
+          if (input::is_gamepad_ui_activity(event.gaxis.value, trigger)) {
+            select_shell_gamepad(state, inputState, controller, event.gaxis.which);
+          }
+          if (state.shell.inputDevice == input::UiInputDevice::gamepad && *controller != nullptr && SDL_GetGamepadID(*controller) == event.gaxis.which) {
+            return translate_trigger_axis(event.gaxis, &inputState->leftTriggerPressed, &inputState->rightTriggerPressed);
+          }
+          return input::UiCommand::none;
+        }
+      default:
+        return input::UiCommand::none;
+    }
+  }
 
   /**
    * @brief Route device transitions and maintain the input source used by contextual helpers.
@@ -5402,33 +5488,34 @@ namespace {
         state.shell.shouldExit = true;
         return input::UiCommand::none;
       case SDL_EVENT_GAMEPAD_ADDED:
-        handle_controller_device_added(controller, event.gdevice, inputState);
-        return input::UiCommand::none;
       case SDL_EVENT_GAMEPAD_REMOVED:
-        handle_controller_device_removed(controller, event.gdevice, inputState);
-        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_REMAPPED:
       case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        set_shell_input_device(state, inputState, input::UiInputDevice::gamepad);
-        return handle_controller_button_down_event(event.gbutton, state, inputState);
       case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        return handle_controller_button_up_event(event.gbutton, inputState);
       case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        if (inputState == nullptr) {
-          return input::UiCommand::none;
+        return handle_shell_gamepad_event(state, event, controller, inputState);
+      case SDL_EVENT_MOUSE_MOTION:
+        if (event.motion.which != SDL_TOUCH_MOUSEID && (event.motion.xrel != 0 || event.motion.yrel != 0)) {
+          set_shell_input_device(state, inputState, input::UiInputDevice::none);
         }
-
-        if (input::is_gamepad_ui_activity(event.gaxis.value, event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
-          set_shell_input_device(state, inputState, input::UiInputDevice::gamepad);
+        return input::UiCommand::none;
+      case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (event.button.which != SDL_TOUCH_MOUSEID) {
+          set_shell_input_device(state, inputState, input::UiInputDevice::none);
         }
-        return translate_trigger_axis(event.gaxis, &inputState->leftTriggerPressed, &inputState->rightTriggerPressed);
+        return input::UiCommand::none;
 #ifdef SUNSHINE_NATIVE_CLIENT
       case SDL_EVENT_MOUSE_BUTTON_UP:
         return handle_shell_mouse_release(state, event.button, inputState);
       case SDL_EVENT_MOUSE_WHEEL:
+        if (event.wheel.which == SDL_TOUCH_MOUSEID) {
+          return input::UiCommand::none;
+        }
+        set_shell_input_device(state, inputState, input::UiInputDevice::none);
         return input::direction_command(0, event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? event.wheel.integer_y : -event.wheel.integer_y);
       case SDL_EVENT_FINGER_DOWN:
         if (inputState != nullptr && inputState->touch.finger == 0) {
-          set_shell_input_device(state, inputState, input::UiInputDevice::keyboard);
+          set_shell_input_device(state, inputState, input::UiInputDevice::none);
           inputState->touch = {event.tfinger.fingerID, SDL_GetTicks(), event.tfinger.x, event.tfinger.y};
         }
         return input::UiCommand::none;
@@ -5461,6 +5548,7 @@ namespace {
   void process_polled_shell_events(
     app::ClientState &state,
     SDL_Gamepad **controller,
+    input::ShellGamepads &gamepads,
     ShellInputState *inputState,
     const ProcessCommand &processCommand,
     bool *skipPolledControllerNavigation,
@@ -5475,6 +5563,9 @@ namespace {
     }
 
     do {
+      if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
+        gamepads.open(event.gdevice.which);
+      }
       if (redrawRequested != nullptr && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT || (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) || event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)) {
         *redrawRequested = true;
       }
@@ -5600,6 +5691,7 @@ namespace {
     TTF_Font *smallFont = nullptr;  ///< Small font for secondary labels.
     int hintGlyphSize = 0;  ///< Stream controller glyph height measured for the current output.
     SDL_Gamepad *controller = nullptr;  ///< Primary open game controller, when available.
+    input::ShellGamepads gamepads;  ///< SDL references that let any connected controller drive the UI.
     CoverArtTextureCache coverArtTextureCache;  ///< Cached cover-art textures.
     AssetTextureCache assetTextureCache;  ///< Cached UI asset textures.
     ui::SaveIndicator saveIndicator;  ///< Small reusable indicator raster independent of the current renderer.
@@ -5618,6 +5710,7 @@ namespace {
     Uint32 nextHostDiscoveryTick = 0;  ///< Next scheduled host auto-discovery time.
     Uint32 nextHostProbeTick = 0;  ///< Next scheduled host probe time.
     Uint32 notificationTick = 0;  ///< Last clock sample used to advance visible notification lifetimes.
+    Uint64 nextControllerSettingsTick = 0;  ///< Next controller inventory and workflow refresh.
     std::optional<Uint64> lastSaveFrame;  ///< Indicator actually drawn by the last shell frame.
     HostSunGridAnimation hostSunAnimation;  ///< Artwork and redraw state for the visible host grid.
     ShellSaveFeedback saveFeedback;  ///< Repaints the shell while a file save is pending.
@@ -5679,6 +5772,7 @@ namespace {
       return;
     }
 
+    resources->gamepads.clear();
     close_controller(resources->controller);
     clear_cover_art_texture_cache(&resources->coverArtTextureCache);
     clear_asset_texture_cache(&resources->assetTextureCache);
@@ -5775,6 +5869,7 @@ namespace {
       close_controller(resources->controller);
       resources->controller = open_primary_controller();
     }
+    resources->gamepads.refresh();
 #ifdef NXDK
     resources->encoderSettings = XVideoGetEncoderSettings();
 #else
@@ -6007,6 +6102,7 @@ namespace {
     }
     if (streamStarted) {
       // Require a new press once the summary opens, even if input queued during teardown.
+      state.shell.inputDevice = input::UiInputDevice::none;
       SDL_PumpEvents();
       SDL_FlushEvent(SDL_EVENT_KEY_DOWN);
       SDL_FlushEvent(SDL_EVENT_GAMEPAD_BUTTON_DOWN);
@@ -6043,6 +6139,7 @@ namespace {
 
     const app::ScreenId previousScreen = state.shell.activeScreen;
     app::AppUpdate update = app::handle_command(state, command);
+    input::activate_controller_action(state, update.requests.controllerAction);
     process_directory_picker_requests(state, update);
     if (!app::SCREENSHOT_DEMO_ENABLED && update.requests.quitAppRequested) {
       start_app_quit_task(state, runtime->appQuitTask);
@@ -6128,6 +6225,13 @@ namespace {
     runtime->keypadRedrawRequested = runtime->keypadRedrawRequested || state.shell.notifications.size() != notificationCount;
     runtime->notificationTick = notificationNow;
 
+    input::update_platform_gamepads();
+    if (const auto now = SDL_GetTicks(); now >= runtime->nextControllerSettingsTick) {
+      resources->gamepads.refresh();
+      runtime->keypadRedrawRequested = input::refresh_controller_settings(state) || runtime->keypadRedrawRequested;
+      runtime->nextControllerSettingsTick = now + 120;
+    }
+
     const auto processCommand = [window, &state, videoMode, resources, runtime](input::UiCommand command) {
       if (is_navigation_command(command) && uses_responsive_shell(resources->renderer)) {
         const auto size = measure_shell_render_size(resources->renderer, videoMode != nullptr ? *videoMode : VIDEO_MODE {}, resources->encoderSettings);
@@ -6143,14 +6247,18 @@ namespace {
 
     update_exit_combo_hold(state, &runtime->inputState);
     const auto previousInputDevice = state.shell.inputDevice;
+    const auto previousGamepadGlyphs = state.shell.gamepadGlyphs;
     bool skipPolledControllerNavigation = false;
-    process_polled_shell_events(state, &resources->controller, &runtime->inputState, processCommand, &skipPolledControllerNavigation, &runtime->keypadRedrawRequested);
+    process_polled_shell_events(state, &resources->controller, resources->gamepads, &runtime->inputState, processCommand, &skipPolledControllerNavigation, &runtime->keypadRedrawRequested);
     // Sunshine can remove a virtual pad after a quit completes. Other Xbox
     // ports may already be attached, so no new ADDED event will arrive for them.
     // Recover during input polling, even when an idle frame is not being drawn.
     if (input::recover_shell_controller(&resources->controller)) {
       runtime->inputState.reset_after_controller_change();
       runtime->keypadRedrawRequested = true;
+      if (state.shell.inputDevice == input::UiInputDevice::gamepad) {
+        state.shell.inputDevice = input::UiInputDevice::none;
+      }
       if (resources->controller != nullptr) {
         logging::info("input", "Recovered menu controller instance " + std::to_string(SDL_GetGamepadID(resources->controller)));
       } else {
@@ -6159,11 +6267,11 @@ namespace {
     }
     if (state.shell.inputDevice == input::UiInputDevice::keyboard) {
       processCommand(runtime->inputState.keyboardNavigation.poll(SDL_GetTicks()));
-    } else {
+    } else if (state.shell.inputDevice == input::UiInputDevice::gamepad) {
       process_log_viewer_repeat_commands(state, SDL_GetTicks(), &runtime->inputState, processCommand);
       process_controller_navigation(resources->controller, &runtime->inputState, skipPolledControllerNavigation, processCommand);
     }
-    if (previousInputDevice != state.shell.inputDevice) {
+    if (previousInputDevice != state.shell.inputDevice || previousGamepadGlyphs != state.shell.gamepadGlyphs) {
       runtime->keypadRedrawRequested = true;
     }
 

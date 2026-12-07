@@ -43,6 +43,7 @@
 
 #ifdef NXDK
   #include "src/platform/usb_input.h"
+  #include "src/platform/xbox_controllers.h"
 #endif
 
 namespace {
@@ -365,6 +366,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   );
   if (window == nullptr) {
     const int exitCode = report_startup_failure("sdl", std::string("SDL_CreateWindow failed: ") + SDL_GetError());
+#ifdef NXDK
+    input::xbox_controllers::shutdown();
+#endif
     SDL_Quit();
     return exitCode;
   }
@@ -417,6 +421,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
     }
   }
 
+#ifdef NXDK
+  input::xbox_controllers::shutdown();
+#endif
   SDL_DestroyWindow(window);
   SDL_Quit();
   return exitCode;

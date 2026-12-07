@@ -14,6 +14,32 @@
 // local includes
 #include "src/ui/shell_view.h"
 
+/**
+ * @brief Hotplug protects settings focus, and backing out of installer approval dispatches cancellation.
+ */
+TEST(ControllerSettingsTest, RetainsDeviceFocusAndDispatchesConfirmationActions) {
+  auto state = app::create_initial_state();
+  state.shell.activeScreen = app::ScreenId::settings;
+  state.settings.selectedCategory = app::SettingsCategory::input;
+  state.settings.focusArea = app::SettingsFocusArea::options;
+  ASSERT_TRUE(app::set_controller_options(state, {{"first", "First controller", {}, true}, {"second", "Second controller", {}, true}}));
+  ASSERT_TRUE(state.detailMenu.select_item_by_id("second"));
+  ASSERT_TRUE(app::set_controller_options(state, {{"third", "Third controller", {}, true}, {"second", "Second controller", {}, true}}));
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::activate).requests.controllerAction, "second");
+
+  app::ControllerDialog dialog {"Controller driver", {"Approval required."}, {{"cancel", "Cancel", {}, true}, {"install", "Install", {}, true}}, "cancel"};
+  ASSERT_TRUE(app::show_controller_dialog(state, dialog));
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::back).requests.controllerAction, "cancel");
+  app::handle_command(state, input::UiCommand::move_down);
+  EXPECT_EQ(state.modal.selectedActionIndex, 1U);
+  dialog.lines = {"Driver details changed."};
+  ASSERT_TRUE(app::show_controller_dialog(state, dialog));
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::activate).requests.controllerAction, "install");
+  EXPECT_FALSE(app::show_controller_dialog(state, dialog));
+  app::close_controller_dialog(state);
+  EXPECT_FALSE(state.modal.active());
+}
+
 namespace {
   /**
    * @brief Open a cached app library with a running app and its local context menu.

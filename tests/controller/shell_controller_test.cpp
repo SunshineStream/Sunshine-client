@@ -34,6 +34,12 @@ namespace {
     bool mapped = true;  ///< Whether the device is a gamepad.
     bool openable = true;  ///< Whether opening the device succeeds.
     bool removedWhileOpening = false;  ///< Simulate removal between enumeration and acquisition.
+    SDL_GamepadButtonLabel south = SDL_GAMEPAD_BUTTON_LABEL_A;  ///< Physical label of the bottom face button.
+    SDL_GamepadButtonLabel west = SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN;  ///< Physical label of the left face button.
+    SDL_GamepadType type = SDL_GAMEPAD_TYPE_UNKNOWN;  ///< Real family reported by SDL.
+    std::uint16_t vendor = 0;  ///< USB vendor identity.
+    std::uint16_t product = 0;  ///< USB product identity.
+    const char *name = nullptr;  ///< SDL gamepad name, if available.
     int references = 0;  ///< Outstanding SDL controller references.
     int opens = 0;  ///< Successful open calls.
     int closes = 0;  ///< Close calls, including detached candidates.
@@ -105,6 +111,31 @@ namespace {
 }  // namespace
 
 extern "C" {
+  const char *SDL_GetGamepadName(const SDL_Gamepad *controller) {
+    return registry().devices[controller->slot].name;
+  }
+
+  SDL_GamepadType SDL_GetRealGamepadType(const SDL_Gamepad *controller) {
+    return registry().devices[controller->slot].type;
+  }
+
+  std::uint16_t SDL_GetGamepadVendor(const SDL_Gamepad *controller) {
+    return registry().devices[controller->slot].vendor;
+  }
+
+  std::uint16_t SDL_GetGamepadProduct(const SDL_Gamepad *controller) {
+    return registry().devices[controller->slot].product;
+  }
+
+  SDL_JoystickID SDL_GetGamepadID(const SDL_Gamepad *controller) {
+    return FIRST_INSTANCE + controller->slot;
+  }
+
+  SDL_GamepadButtonLabel SDL_GetGamepadButtonLabel(const SDL_Gamepad *controller, SDL_GamepadButton button) {
+    const auto &device = registry().devices[controller->slot];
+    return button == SDL_GAMEPAD_BUTTON_SOUTH ? device.south : device.west;
+  }
+
   SDL_JoystickID *SDL_GetGamepads(int *count) {
     ++registry().enumerationCalls;
     *count = 0;
@@ -159,6 +190,121 @@ extern "C" {
 }
 
 namespace {
+  /**
+   * @brief Both distinct adapter names use Xbox glyphs when their product ID has no SDL layout.
+   */
+  TEST_F(ShellControllerTest, RecognizesXboxWirelessAdapterWithoutAKnownProductId) {
+    attach(0);
+    attach(1);
+    attach(2);
+    registry().devices[0].vendor = 0x045e;
+    registry().devices[0].name = input::XBOX_WIRELESS_ADAPTER_GAMEPAD_NAME;
+    registry().devices[1].vendor = 0x045e;
+    registry().devices[1].name = input::XBOX_WIRELESS_ADAPTER_SHARE_GAMEPAD_NAME;
+    registry().devices[2].vendor = 0x045e;
+    registry().devices[2].name = "Xbox Wireless Controller";
+
+    auto *adapter = SDL_OpenGamepad(FIRST_INSTANCE);
+    auto *share = SDL_OpenGamepad(FIRST_INSTANCE + 1);
+    auto *other = SDL_OpenGamepad(FIRST_INSTANCE + 2);
+    EXPECT_STRNE(SDL_GetGamepadName(adapter), SDL_GetGamepadName(share));
+    EXPECT_EQ(input::gamepad_glyphs(adapter), input::GamepadGlyphs::xbox_one_series);
+    EXPECT_EQ(input::gamepad_glyphs(share), input::GamepadGlyphs::xbox_one_series);
+    EXPECT_EQ(input::gamepad_glyphs(other), input::GamepadGlyphs::generic);
+    SDL_CloseGamepad(other);
+    SDL_CloseGamepad(share);
+    SDL_CloseGamepad(adapter);
+  }
+
+  /**
+   * @brief Open every connected gamepad, switch ownership by instance, and retain the right references.
+   */
+  TEST_F(ShellControllerTest, TracksGamepadsAndSelectsTheDeviceThatSuppliedInput) {
+    attach(0);
+    attach(1);
+    registry().devices[1].type = SDL_GAMEPAD_TYPE_PS4;
+    input::ShellGamepads gamepads;
+    gamepads.refresh();
+    gamepads.open(FIRST_INSTANCE + 1);
+    EXPECT_EQ(registry().devices[0].references, 1);
+    EXPECT_EQ(registry().devices[1].references, 1);
+
+    auto *active = SDL_OpenGamepad(FIRST_INSTANCE);
+    ASSERT_TRUE(input::use_shell_controller(&active, FIRST_INSTANCE + 1));
+    EXPECT_EQ(SDL_GetGamepadID(active), FIRST_INSTANCE + 1);
+    EXPECT_EQ(input::gamepad_glyphs(active), input::GamepadGlyphs::dualshock4);
+    EXPECT_EQ(registry().devices[0].references, 1);
+    EXPECT_EQ(registry().devices[1].references, 2);
+    EXPECT_TRUE(input::use_shell_controller(&active, FIRST_INSTANCE + 1));
+    EXPECT_EQ(registry().devices[1].references, 2);
+    EXPECT_FALSE(input::use_shell_controller(&active, 0));
+    EXPECT_EQ(SDL_GetGamepadID(active), FIRST_INSTANCE + 1);
+
+    detach(1);
+    gamepads.refresh();
+    EXPECT_EQ(registry().devices[1].references, 1);
+    SDL_CloseGamepad(active);
+    gamepads.clear();
+    EXPECT_EQ(registry().devices[0].references, 0);
+    EXPECT_EQ(registry().devices[1].references, 0);
+  }
+
+  /**
+   * @brief Choose artwork using SDL's type and the device IDs that distinguish shared SDL types.
+   */
+  TEST_F(ShellControllerTest, SelectsThePhysicalGlyphFamilyByTypeAndDeviceIdentity) {
+    using input::GamepadGlyphs;
+    attach(0);
+    auto *controller = SDL_OpenGamepad(FIRST_INSTANCE);
+    auto &pad = registry().devices[0];
+
+    struct GlyphCase {
+      SDL_GamepadType type;  ///< SDL's detected family.
+      std::uint16_t vendor;  ///< Physical vendor ID.
+      std::uint16_t product;  ///< Physical product ID.
+      GamepadGlyphs expected;  ///< Glyph set selected for the device.
+    };
+
+    constexpr std::array cases {
+      GlyphCase {SDL_GAMEPAD_TYPE_UNKNOWN, 0, 0, GamepadGlyphs::generic},
+      GlyphCase {SDL_GAMEPAD_TYPE_XBOX360, 0x045e, 0x0289, GamepadGlyphs::xbox_original},
+      GlyphCase {SDL_GAMEPAD_TYPE_XBOX360, 0x045e, 0x028e, GamepadGlyphs::xbox360},
+      GlyphCase {SDL_GAMEPAD_TYPE_XBOXONE, 0x045e, 0x0b13, GamepadGlyphs::xbox_one_series},
+      GlyphCase {SDL_GAMEPAD_TYPE_PS3, 0, 0, GamepadGlyphs::dualshock3},
+      GlyphCase {SDL_GAMEPAD_TYPE_PS4, 0, 0, GamepadGlyphs::dualshock4},
+      GlyphCase {SDL_GAMEPAD_TYPE_PS5, 0, 0, GamepadGlyphs::dualsense},
+      GlyphCase {SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, 0x057e, 0x2009, GamepadGlyphs::switch_pro},
+      GlyphCase {SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, 0x057e, 0x2069, GamepadGlyphs::switch_2_pro},
+      GlyphCase {SDL_GAMEPAD_TYPE_STEAM, 0x28de, 0x1102, GamepadGlyphs::generic},
+      GlyphCase {SDL_GAMEPAD_TYPE_STEAM, 0x28de, 0x1302, GamepadGlyphs::steam_controller_2},
+      GlyphCase {SDL_GAMEPAD_TYPE_UNKNOWN, 0x28de, 0x1303, GamepadGlyphs::steam_controller_2},
+      GlyphCase {SDL_GAMEPAD_TYPE_STEAM, 0x28de, 0x1304, GamepadGlyphs::steam_controller_2},
+      GlyphCase {SDL_GAMEPAD_TYPE_GAMECUBE, 0, 0, GamepadGlyphs::gamecube},
+      GlyphCase {SDL_GAMEPAD_TYPE_GAMECUBE, 0x057e, 0x2073, GamepadGlyphs::gamecube_switch_2},
+    };
+    for (const auto &entry : cases) {
+      pad.type = entry.type;
+      pad.vendor = entry.vendor;
+      pad.product = entry.product;
+      EXPECT_EQ(input::gamepad_glyphs(controller), entry.expected);
+    }
+    pad.type = SDL_GAMEPAD_TYPE_UNKNOWN;
+    pad.vendor = 0;
+    pad.product = 0;
+    pad.name = "Original Xbox Controller #2";
+    EXPECT_EQ(input::gamepad_glyphs(controller), GamepadGlyphs::xbox_original);
+    pad.name = nullptr;
+    pad.south = SDL_GAMEPAD_BUTTON_LABEL_CROSS;
+    EXPECT_EQ(input::gamepad_glyphs(controller), GamepadGlyphs::dualshock3);
+    pad.south = SDL_GAMEPAD_BUTTON_LABEL_B;
+    EXPECT_EQ(input::gamepad_glyphs(controller), GamepadGlyphs::switch_pro);
+    pad.south = SDL_GAMEPAD_BUTTON_LABEL_A;
+    pad.west = SDL_GAMEPAD_BUTTON_LABEL_B;
+    EXPECT_EQ(input::gamepad_glyphs(controller), GamepadGlyphs::gamecube);
+    EXPECT_EQ(input::gamepad_glyphs(nullptr), GamepadGlyphs::generic);
+    SDL_CloseGamepad(controller);
+  }
+
   /**
    * @brief A newly appearing host virtual pad must not steal the working menu controller.
    */

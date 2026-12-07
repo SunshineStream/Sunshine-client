@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 512 512">
+  <!--Adapted from Left Stick by Zacksly. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/. Color and viewport adapted for Sunshine.-->
+  <circle cx="256" cy="256" r="117.48" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="15" />
+  <circle cx="256" cy="256" r="174.64" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+  <path d="M222,308.36V198.75h25.31v87.38h53.11v22.23Z" fill="#FFFFFF" />
+</svg>

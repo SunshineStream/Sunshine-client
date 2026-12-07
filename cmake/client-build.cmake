@@ -20,6 +20,7 @@ sunshine_prepare_client_media()
 set(_client_sources ${SUNSHINE_SOURCES})
 list(REMOVE_ITEM _client_sources
         "${CMAKE_SOURCE_DIR}/src/platform/usb_input.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/xbox_controllers.cpp"
         "${CMAKE_SOURCE_DIR}/src/startup/memory_stats.cpp")
 
 if(ANDROID)

@@ -23,6 +23,7 @@ namespace {
    */
   TEST(ShellViewTest, BuildsAnOrderedNotificationStackWithOneDismissalTarget) {
     auto state = app::create_initial_state();
+    state.shell.inputDevice = input::UiInputDevice::gamepad;
     app::show_notification(state, app::NotificationKind::information, "Library", "Showing saved apps.", 7000U);
     app::show_notification(state, app::NotificationKind::error, "Settings not saved", "Free some storage and try again.");
     app::show_notification(state, app::NotificationKind::success, "PC saved", "Select the PC to pair.", 5000U);
@@ -38,7 +39,7 @@ namespace {
     }
     ASSERT_EQ(view.notification.items.back().actions.size(), 1U);
     EXPECT_EQ(view.notification.items.back().actions[0].label, "Dismiss latest");
-    EXPECT_EQ(view.notification.items.back().actions[0].iconAssetPath, "icons\\button-x.svg");
+    EXPECT_EQ(view.notification.items.back().actions[0].iconAssetPath, "icons\\gamepads\\generic\\west.svg");
   }
 
   /**
@@ -292,10 +293,10 @@ namespace {
     EXPECT_EQ(viewModel.content.bodyLines[1], "Use Add Host to enter the address of your Sunshine PC.");
     ASSERT_EQ(viewModel.frame.footerActions.size(), 2U);
     EXPECT_EQ(viewModel.frame.footerActions[0].label, "Select");
-    EXPECT_EQ(viewModel.frame.footerActions[0].iconAssetPath, "icons\\button-a.svg");
+    EXPECT_TRUE(viewModel.frame.footerActions[0].iconAssetPath.empty());
     EXPECT_EQ(viewModel.frame.footerActions[1].label, "Exit");
-    EXPECT_EQ(viewModel.frame.footerActions[1].iconAssetPath, "icons\\button-select.svg");
-    EXPECT_EQ(viewModel.frame.footerActions[1].secondaryIconAssetPath, "icons\\button-start.svg");
+    EXPECT_TRUE(viewModel.frame.footerActions[1].iconAssetPath.empty());
+    EXPECT_TRUE(viewModel.frame.footerActions[1].secondaryIconAssetPath.empty());
     EXPECT_FALSE(viewModel.overlay.visible);
   }
 
@@ -488,6 +489,7 @@ namespace {
    */
   TEST(ShellViewTest, BuildsTheAddHostKeypadModalAsANumberPad) {
     app::ClientState state = app::create_initial_state();
+    state.shell.inputDevice = input::UiInputDevice::gamepad;
     app::handle_command(state, input::UiCommand::activate);
     state.addHostDraft.addressInput.clear();
     app::handle_command(state, input::UiCommand::activate);
@@ -508,8 +510,8 @@ namespace {
     EXPECT_EQ(viewModel.keypad.footerActions[1].label, "Delete");
     EXPECT_EQ(viewModel.keypad.footerActions[2].label, "Cancel");
     EXPECT_EQ(viewModel.keypad.footerActions[3].label, "Prev/Next");
-    EXPECT_EQ(viewModel.keypad.footerActions[3].iconAssetPath, "icons\\button-lb.svg");
-    EXPECT_EQ(viewModel.keypad.footerActions[3].secondaryIconAssetPath, "icons\\button-rb.svg");
+    EXPECT_EQ(viewModel.keypad.footerActions[3].iconAssetPath, "icons\\gamepads\\generic\\lb.svg");
+    EXPECT_EQ(viewModel.keypad.footerActions[3].secondaryIconAssetPath, "icons\\gamepads\\generic\\rb.svg");
     EXPECT_EQ(viewModel.keypad.footerActions[4].label, "Accept");
     ASSERT_EQ(viewModel.keypad.buttons.size(), 10U);
     EXPECT_EQ(viewModel.keypad.columnCount, 3U);
@@ -563,7 +565,7 @@ namespace {
     ASSERT_EQ(view.modal.footerActions.size(), 1U);
     EXPECT_TRUE(view.modal.footerActions.front().emphasized);
     EXPECT_EQ(view.modal.footerActions.front().label, "Confirm");
-    EXPECT_EQ(view.modal.footerActions.front().iconAssetPath, "icons\\button-a.svg");
+    EXPECT_EQ(view.modal.footerActions.front().iconAssetPath, "icons\\gamepads\\generic\\south.svg");
 
     state.shell.inputDevice = input::UiInputDevice::keyboard;
     view = ui::build_shell_view_model(state, {});
@@ -809,6 +811,7 @@ namespace {
                                           },
                                    "Loaded log file preview");
     state.settings.logViewerScrollOffset = 1;
+    state.shell.inputDevice = input::UiInputDevice::gamepad;
 
     const ui::ShellViewModel viewModel = ui::build_shell_view_model(state, {});
 
@@ -821,8 +824,8 @@ namespace {
     ASSERT_EQ(viewModel.logViewer.lines.size(), 2U);
     EXPECT_EQ(viewModel.logViewer.lines[0], "[000001] [INFO] app: Entered shell");
     ASSERT_EQ(viewModel.modal.footerActions.size(), 6U);
-    EXPECT_EQ(viewModel.modal.footerActions[0].iconAssetPath, "icons\\button-lb.svg");
-    EXPECT_EQ(viewModel.modal.footerActions[5].iconAssetPath, "icons\\button-b.svg");
+    EXPECT_EQ(viewModel.modal.footerActions[0].iconAssetPath, "icons\\gamepads\\generic\\lb.svg");
+    EXPECT_EQ(viewModel.modal.footerActions[5].iconAssetPath, "icons\\gamepads\\generic\\east.svg");
   }
 
   TEST(ShellViewTest, RendersSavedFileSizesUsingByteKilobyteAndMegabyteLabels) {
@@ -892,6 +895,7 @@ namespace {
 
   TEST(ShellViewTest, BuildsSupportModalFooterActionsWithControllerIcons) {
     app::ClientState state = app::create_initial_state();
+    state.shell.inputDevice = input::UiInputDevice::gamepad;
     state.modal.id = app::ModalId::support;
 
     const ui::ShellViewModel viewModel = ui::build_shell_view_model(state, {});
@@ -899,13 +903,14 @@ namespace {
     EXPECT_TRUE(viewModel.modal.visible);
     EXPECT_EQ(viewModel.modal.title, "Support");
     ASSERT_EQ(viewModel.modal.footerActions.size(), 2U);
-    EXPECT_EQ(viewModel.modal.footerActions[0].iconAssetPath, "icons\\button-a.svg");
-    EXPECT_EQ(viewModel.modal.footerActions[0].secondaryIconAssetPath, "icons\\button-start.svg");
-    EXPECT_EQ(viewModel.modal.footerActions[1].iconAssetPath, "icons\\button-b.svg");
+    EXPECT_EQ(viewModel.modal.footerActions[0].iconAssetPath, "icons\\gamepads\\generic\\south.svg");
+    EXPECT_EQ(viewModel.modal.footerActions[0].secondaryIconAssetPath, "icons\\gamepads\\generic\\start.svg");
+    EXPECT_EQ(viewModel.modal.footerActions[1].iconAssetPath, "icons\\gamepads\\generic\\east.svg");
   }
 
   TEST(ShellViewTest, BuildsConfirmationModalFooterActionsForResetDialogs) {
     app::ClientState state = app::create_initial_state();
+    state.shell.inputDevice = input::UiInputDevice::gamepad;
     state.shell.activeScreen = app::ScreenId::settings;
     state.modal.id = app::ModalId::confirmation;
     state.confirmation.action = app::ConfirmationAction::factory_reset;
@@ -921,9 +926,9 @@ namespace {
     EXPECT_EQ(viewModel.modal.title, "Factory Reset");
     ASSERT_EQ(viewModel.modal.footerActions.size(), 2U);
     EXPECT_EQ(viewModel.modal.footerActions[0].label, "OK");
-    EXPECT_EQ(viewModel.modal.footerActions[0].iconAssetPath, "icons\\button-a.svg");
+    EXPECT_EQ(viewModel.modal.footerActions[0].iconAssetPath, "icons\\gamepads\\generic\\south.svg");
     EXPECT_EQ(viewModel.modal.footerActions[1].label, "Cancel");
-    EXPECT_EQ(viewModel.modal.footerActions[1].iconAssetPath, "icons\\button-b.svg");
+    EXPECT_EQ(viewModel.modal.footerActions[1].iconAssetPath, "icons\\gamepads\\generic\\east.svg");
   }
 
   /**
@@ -1042,6 +1047,7 @@ namespace {
  */
 TEST(ShellViewTest, InvalidatesRetainedFolderContentsForEveryVisibleChange) {
   auto state = app::create_initial_state();
+  state.shell.inputDevice = input::UiInputDevice::gamepad;
   state.modal.id = app::ModalId::directory_picker;
   state.directoryPicker.path = "E:\\Shots";
   state.directoryPicker.available = true;
@@ -1110,7 +1116,7 @@ TEST(ShellViewTest, InvalidatesRetainedFolderContentsForEveryVisibleChange) {
     view.footerActions[0].iconAssetPath.clear();
   });
   reject([](auto &view) {
-    view.footerActions[0].secondaryIconAssetPath = "icons\\button-b.svg";
+    view.footerActions[0].secondaryIconAssetPath = "icons\\gamepads\\generic\\east.svg";
   });
   reject([](auto &view) {
     view.footerActions[0].emphasized = false;
