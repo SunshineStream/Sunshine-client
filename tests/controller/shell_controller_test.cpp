@@ -177,7 +177,7 @@ extern "C" {
     return &registry().handles[id];
   }
 
-  SDL_Gamepad *SDL_GetGamepadFromID(SDL_JoystickID instance) {
+  const SDL_Gamepad *SDL_GetGamepadFromID(SDL_JoystickID instance) {
     if (instance < FIRST_INSTANCE || instance - FIRST_INSTANCE >= registry().devices.size()) {
       return nullptr;
     }
@@ -212,9 +212,9 @@ namespace {
     registry().devices[2].vendor = 0x045e;
     registry().devices[2].name = "Xbox Wireless Controller";
 
-    auto *adapter = SDL_OpenGamepad(FIRST_INSTANCE);
-    auto *share = SDL_OpenGamepad(FIRST_INSTANCE + 1);
-    auto *other = SDL_OpenGamepad(FIRST_INSTANCE + 2);
+    const auto *adapter = SDL_OpenGamepad(FIRST_INSTANCE);
+    const auto *share = SDL_OpenGamepad(FIRST_INSTANCE + 1);
+    const auto *other = SDL_OpenGamepad(FIRST_INSTANCE + 2);
     EXPECT_STRNE(SDL_GetGamepadName(adapter), SDL_GetGamepadName(share));
     EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE), input::GamepadGlyphs::xbox_one_series);
     EXPECT_EQ(input::gamepad_glyphs(FIRST_INSTANCE + 1), input::GamepadGlyphs::xbox_one_series);
@@ -263,7 +263,7 @@ namespace {
   TEST_F(ShellControllerTest, SelectsThePhysicalGlyphFamilyByTypeAndDeviceIdentity) {
     using input::GamepadGlyphs;
     attach(0);
-    auto *controller = SDL_OpenGamepad(FIRST_INSTANCE);
+    const auto *controller = SDL_OpenGamepad(FIRST_INSTANCE);
     auto &pad = registry().devices[0];
 
     struct GlyphCase {
