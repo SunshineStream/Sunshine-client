@@ -66,7 +66,7 @@ fit the window, and streamed video keeps its aspect ratio. Press **F11** in the 
 
 In CLion, enable the **SDL client (UCRT64)** CMake profile and select **Windows Client**
 to build and launch `sunshine_client`. From the UCRT64 shell, use `client-ucrt64`.
-The preset downloads the pinned FFmpeg package during configure.
+The preset downloads the pinned FFmpeg decoder package during configure.
 
 ```bash
 cmake --preset client-ucrt64
@@ -84,11 +84,11 @@ cmake --preset client -DSUNSHINE_USE_PREBUILT_FFMPEG=ON
 cmake --build --preset client --parallel
 ```
 
-The prebuilt option downloads a LizardByte/build-deps archive pinned in `package-lock.cmake` and
-verifies it against the release asset checksum. Set `FFMPEG_PREPARED_BINARIES` to an extracted target
-FFmpeg prefix to build offline with that artifact.
+The prebuilt option downloads the LizardByte/build-deps decoder archive pinned in `package-lock.cmake`
+and verifies it against the release asset checksum. Set `FFMPEG_PREPARED_BINARIES` to an extracted
+target FFmpeg prefix to build offline with that artifact.
 Linux distribution uses `packaging/linux/flatpak/dev.lizardbyte.app.SunshineClient.yml`. The Flatpak
-grants device access so SDL can use raw HID for advanced controller features.
+uses the decoder archive and grants device access so SDL can use raw HID for advanced controller features.
 The release workflow signs, notarizes, and staples the macOS DMG.
 
 ## Android

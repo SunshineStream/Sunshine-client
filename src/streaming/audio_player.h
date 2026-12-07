@@ -5,19 +5,19 @@
 #pragma once
 
 // standard includes
+#include <cstdint>
 #include <string>
+#include <vector>
 
 // lib includes
 #include <SDL3/SDL.h>
 
 // local includes
-#include "src/streaming/aligned_media_buffer.h"
 #include "src/streaming/audio_configuration.h"
 
 struct AVCodecContext;
 struct AVFrame;
 struct AVPacket;
-struct SwrContext;
 struct _OPUS_MULTISTREAM_CONFIGURATION;
 
 namespace streaming {
@@ -52,7 +52,7 @@ namespace streaming {
     bool enabled() const;
 
     /**
-     * @brief Prepare the decoder and open the stereo SDL device.
+     * @brief Prepare float Opus decoding and open the stereo SDL device.
      * @param audioConfiguration Sunshine stream layout.
      * @param opus Negotiated codec parameters.
      * @return Zero on success, including when playback is disabled.
@@ -90,13 +90,7 @@ namespace streaming {
 
   private:
     /**
-     * @brief Create the SDL PCM converter for the decoder's fixed Opus format.
-     * @return True when ready to convert frames.
-     */
-    bool initialize_resampler();
-
-    /**
-     * @brief Convert the current decoded frame and queue it with bounded latency.
+     * @brief Mix the current stereo float frame to signed 16-bit PCM and queue it with bounded latency.
      * @return PCM bytes queued, or zero on failure.
      */
     Uint32 queue_decoded_frame();
@@ -104,11 +98,10 @@ namespace streaming {
     AudioMode mode_ = AudioMode::stereo;  ///< Selected local mix.
     bool enabled_ = false;  ///< Whether the session plays audio.
     AVCodecContext *codec_ = nullptr;  ///< Open Opus decoder.
-    SwrContext *resampler_ = nullptr;  ///< Stereo S16 format converter.
     AVFrame *frame_ = nullptr;  ///< Reusable decoded Opus frame.
     AVPacket *packet_ = nullptr;  ///< Reusable encoded Opus packet.
     SDL_AudioStream *stream_ = nullptr;  ///< Queued PCM stream that owns its playback device.
-    AlignedMediaBuffer pcm_;  ///< Aligned PCM mix buffer.
+    std::vector<std::int16_t> pcm_;  ///< Reusable interleaved stereo PCM mix buffer.
   };
 
 }  // namespace streaming

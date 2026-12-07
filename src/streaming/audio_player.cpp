@@ -15,11 +15,10 @@
 
 extern "C" {
 #include <libavcodec/avcodec.h>
-#include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/mem.h>
-#include <libswresample/swresample.h>
+#include <libavutil/samplefmt.h>
 }
 
 // local includes
@@ -93,6 +92,8 @@ namespace streaming {
     }
     codec_->extradata_size = static_cast<int>(header.size());
     std::memcpy(codec_->extradata, header.data(), header.size());
+    // libopus uses interleaved floats when requested. FFmpeg's native Opus decoder uses planar floats.
+    codec_->request_sample_fmt = AV_SAMPLE_FMT_FLT;
     if (const int result = avcodec_open2(codec_, decoder, nullptr); result < 0) {
       logging::error("stream", "Failed to open the Opus decoder: " + ffmpeg_error(result));
       cleanup();
@@ -136,7 +137,6 @@ namespace streaming {
     av_packet_free(&packet_);
     av_frame_free(&frame_);
     avcodec_free_context(&codec_);
-    swr_free(&resampler_);
     pcm_.clear();
   }
 
@@ -151,50 +151,28 @@ namespace streaming {
     return stream_ == nullptr ? "audio idle" : std::to_string(pending_bytes()) + " queued audio bytes";
   }
 
-  bool AudioPlayer::initialize_resampler() {
-    AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-    int result = swr_alloc_set_opts2(&resampler_, &stereo, AV_SAMPLE_FMT_S16, OUTPUT_SAMPLE_RATE, &frame_->ch_layout, static_cast<AVSampleFormat>(frame_->format), frame_->sample_rate, 0, nullptr);
-    if (result >= 0 && mode_ == AudioMode::mono) {
-      // Play the mean of left and right on both outputs of the stereo device.
-      constexpr std::array dualMono {0.5, 0.5, 0.5, 0.5};
-      result = swr_set_matrix(resampler_, dualMono.data(), OUTPUT_CHANNELS);
-    }
-    if (result >= 0) {
-      result = swr_init(resampler_);
-    }
-    if (result < 0) {
-      logging::warn("stream", "Failed to initialize the streaming audio resampler: " + ffmpeg_error(result));
-      swr_free(&resampler_);
-      return false;
-    }
-    return true;
-  }
-
   Uint32 AudioPlayer::queue_decoded_frame() {
-    if (resampler_ == nullptr && !initialize_resampler()) {
+    if (frame_->nb_samples <= 0) {
       return 0;
     }
+    // Opus playback is negotiated at 48 kHz stereo, so the client only needs sample format conversion.
+    const bool planar = frame_->format == AV_SAMPLE_FMT_FLTP;
+    if ((!planar && frame_->format != AV_SAMPLE_FMT_FLT) || frame_->sample_rate != OUTPUT_SAMPLE_RATE || frame_->ch_layout.nb_channels != OUTPUT_CHANNELS) {
+      logging::warn("stream", "Unexpected decoded Opus sample format, rate, or channel count");
+      return 0;
+    }
+    const auto frames = static_cast<std::size_t>(frame_->nb_samples);
+    const auto *left = reinterpret_cast<const float *>(frame_->data[0]);
+    const auto *right = planar ? reinterpret_cast<const float *>(frame_->data[1]) : left + 1;
+    pcm_.resize(frames * OUTPUT_CHANNELS);
+    convert_stereo_to_s16(left, right, planar ? 1 : OUTPUT_CHANNELS, frames, mode_, pcm_.data());
 
-    const int outputSamples = swr_get_out_samples(resampler_, frame_->nb_samples);
-    if (outputSamples <= 0) {
-      return 0;
-    }
     constexpr Uint32 bytesPerFrame = OUTPUT_CHANNELS * sizeof(std::int16_t);
-    pcm_.resize(static_cast<std::size_t>(outputSamples) * bytesPerFrame);
-    auto *output = pcm_.data();
-    const int converted = swr_convert(resampler_, &output, outputSamples, const_cast<const std::uint8_t **>(frame_->extended_data), frame_->nb_samples);
-    if (converted <= 0) {
-      if (converted < 0) {
-        logging::warn("stream", "Failed to convert decoded audio: " + ffmpeg_error(converted));
-      }
-      return 0;
-    }
-
-    const Uint32 bytes = static_cast<Uint32>(converted) * bytesPerFrame;
+    const auto bytes = static_cast<Uint32>(frames) * bytesPerFrame;
     if (const Uint32 maxQueuedBytes = OUTPUT_SAMPLE_RATE * bytesPerFrame * QUEUE_LIMIT_MS / 1000U; pending_bytes() + bytes > maxQueuedBytes) {
       SDL_ClearAudioStream(stream_);
     }
-    if (!SDL_PutAudioStreamData(stream_, output, static_cast<int>(bytes))) {
+    if (!SDL_PutAudioStreamData(stream_, pcm_.data(), static_cast<int>(bytes))) {
       logging::warn("stream", std::string("Failed to queue decoded audio: ") + SDL_GetError());
       return 0;
     }
