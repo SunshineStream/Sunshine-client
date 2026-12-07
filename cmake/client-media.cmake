@@ -98,7 +98,8 @@ function(sunshine_prepare_client_media)
             unset(${variable} CACHE)
         endif()
     endforeach()
-    pkg_check_modules(SUNSHINE_CLIENT_FFMPEG REQUIRED IMPORTED_TARGET GLOBAL libavcodec libavutil libswscale)
+    pkg_check_modules(SUNSHINE_CLIENT_FFMPEG REQUIRED IMPORTED_TARGET GLOBAL
+            libavcodec libavutil libswresample libswscale)
     if(ffmpeg_prefix)
         # cmake-lint: disable=C0103
         set(ENV{PKG_CONFIG_PATH} "${original_pkg_path}")

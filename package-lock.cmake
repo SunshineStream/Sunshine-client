@@ -22,7 +22,7 @@ endfunction()
 
 # Desktop FFmpeg decoder packages.
 # renovate: datasource=github-releases depName=LizardByte/build-deps versioning=semver
-set(SUNSHINE_BUILD_DEPS_TAG v2026.1206.235250)
+set(SUNSHINE_BUILD_DEPS_TAG v2026.1207.15500)
 
 # FFmpeg for mobile and TV SDK builds.
 # renovate: datasource=github-tags depName=FFmpeg/FFmpeg versioning=semver-coerced
