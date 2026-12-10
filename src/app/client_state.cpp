@@ -1945,8 +1945,7 @@ namespace {
    * @param update Receives confirmation and modal closure.
    */
   void handle_stream_summary_command(app::ClientState &state, input::UiCommand command, app::AppUpdate *update) {
-    const auto confirm = state.shell.inputDevice == input::UiInputDevice::keyboard ? input::UiCommand::confirm : input::UiCommand::activate;
-    if (command != confirm) {
+    if (const auto confirm = state.shell.inputDevice == input::UiInputDevice::keyboard ? input::UiCommand::confirm : input::UiCommand::activate; command != confirm) {
       return;
     }
     close_modal_and_mark_closed(state, update);

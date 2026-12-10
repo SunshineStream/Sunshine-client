@@ -15,7 +15,6 @@
   #include <new>
 
   // lib includes
-  #define CURL_STRICTER
   #include <curl/curl.h>
 #endif
 
@@ -26,34 +25,36 @@ namespace {
 #ifdef NXDK
   constexpr std::size_t DOCUMENT_LIMIT = 512 * 1024;  ///< Maximum firmware terms body size in bytes.
 
+  using CurlRequest = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;  ///< Owns a configured libcurl request.
+  using CurlSession = std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)>;  ///< Owns the cancellable libcurl session.
+
   /**
-   * @brief Append one bounded chunk received by libcurl.
-   * @param chunk Received bytes.
-   * @param body Response string owned by the request.
-   * @return Bytes accepted, or CURL_WRITEFUNC_ERROR when the transfer must stop.
+   * @brief Append received bytes to the request's response buffer without exceeding its size limit.
    */
-  std::size_t write_terms(std::string_view chunk, std::string &body) noexcept {
-    if (chunk.size() > DOCUMENT_LIMIT - body.size()) {
+  constexpr curl_write_callback RECEIVE_TERMS = [](auto data, auto, std::size_t count, auto context) noexcept -> std::size_t {
+    auto &body = *static_cast<std::string *>(context);
+    if (count > DOCUMENT_LIMIT - body.size()) {
       return CURL_WRITEFUNC_ERROR;
     }
     try {
-      body.append(chunk);
+      body.append(data, count);
     } catch (const std::bad_alloc &) {
       return CURL_WRITEFUNC_ERROR;
     }
-    return chunk.size();
-  }
+    return count;
+  };
 
   /**
    * @brief Run one HTTPS transfer and check for cancellation even while the socket is idle.
-   * @param multi Multi handle owned by the caller.
+   * @param session Multi handle owned by the caller.
    * @param request Configured easy handle.
    * @param cancel Cancellation flag checked between polls.
    * @param error Receives multi-handle errors.
    * @return The transfer result reported by libcurl.
    */
-  CURLcode perform_terms_request(CURLM *multi, CURL *request, const std::atomic<bool> &cancel, std::string &error) {
-    auto status = curl_multi_add_handle(multi, request);
+  CURLcode perform_terms_request(const CurlSession &session, const CurlRequest &request, const std::atomic<bool> &cancel, std::string &error) {
+    auto *multi = session.get();
+    auto status = curl_multi_add_handle(multi, request.get());
     if (status != CURLM_OK) {
       error = curl_multi_strerror(status);
       return CURLE_FAILED_INIT;
@@ -69,7 +70,7 @@ namespace {
     int remaining = 0;
     const auto *message = curl_multi_info_read(multi, &remaining);
     const auto result = message && message->msg == CURLMSG_DONE ? message->data.result : CURLE_FAILED_INIT;
-    curl_multi_remove_handle(multi, request);
+    curl_multi_remove_handle(multi, request.get());
     if (status != CURLM_OK) {
       error = curl_multi_strerror(status);
       return CURLE_FAILED_INIT;
@@ -291,9 +292,9 @@ namespace input {
     std::array<char, CURL_ERROR_SIZE> detail {};
     std::string body;
     auto *handle = curl_easy_init();
-    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> request(handle, &curl_easy_cleanup);
-    const std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), &curl_multi_cleanup);
-    if (handle == nullptr || !multi) {
+    const CurlRequest request(handle, &curl_easy_cleanup);
+    const CurlSession session(curl_multi_init(), &curl_multi_cleanup);
+    if (handle == nullptr || !session) {
       error = "Could not allocate the firmware terms request";
       return {};
     }
@@ -303,16 +304,13 @@ namespace input {
       return {};
     }
 
-    const curl_write_callback receive = [](auto data, auto, std::size_t count, auto context) noexcept {
-      return write_terms({data, count}, *static_cast<std::string *>(context));
-    };
     // XBDK supplies the default trust store. Verify the peer and hostname on every hop.
-    if (curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, detail.data()) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_URL, url) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_USERAGENT, "Sunshine-client") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, 10000L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, 30000L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(DOCUMENT_LIMIT)) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, receive) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body) != CURLE_OK) {
+    if (curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, detail.data()) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_URL, url) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_USERAGENT, "Sunshine-client") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, 10000L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, 30000L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(DOCUMENT_LIMIT)) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, RECEIVE_TERMS) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body) != CURLE_OK) {
       error = "Could not configure the firmware terms request";
       return {};
     }
 
-    if (const auto result = perform_terms_request(multi.get(), handle, cancel, error); result != CURLE_OK) {
+    if (const auto result = perform_terms_request(session, request, cancel, error); result != CURLE_OK) {
       if (result == CURLE_UNSUPPORTED_PROTOCOL) {
         error = "Firmware terms require HTTPS";
       } else if (error.empty() && result != CURLE_ABORTED_BY_CALLBACK) {
