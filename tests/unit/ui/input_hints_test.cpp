@@ -44,11 +44,7 @@ TEST(InputHintsTest, HidesInactiveGlyphsAndMapsTheActiveControllersPhysicalButto
   auto state = app::create_initial_state();
   state.modal.id = app::ModalId::support;
   auto view = ui::build_shell_view_model(state, {});
-  ASSERT_EQ(view.modal.footerActions.size(), 2);
-  EXPECT_TRUE(view.modal.footerActions[0].iconAssetPath.empty());
-  EXPECT_TRUE(view.modal.footerActions[0].secondaryIconAssetPath.empty());
-  EXPECT_TRUE(view.modal.footerActions[0].keyLabel.empty());
-  EXPECT_EQ(view.modal.footerActions[1].label, "Back");
+  EXPECT_TRUE(view.modal.footerActions.empty());
 
   state.shell.inputDevice = input::UiInputDevice::gamepad;
   using input::GamepadGlyphs;
@@ -85,8 +81,7 @@ TEST(InputHintsTest, HidesInactiveGlyphsAndMapsTheActiveControllersPhysicalButto
 
   state.shell.inputDevice = input::UiInputDevice::none;
   view = ui::build_shell_view_model(state, {});
-  EXPECT_TRUE(view.modal.footerActions[0].iconAssetPath.empty());
-  EXPECT_TRUE(view.modal.footerActions[0].secondaryKeyLabel.empty());
+  EXPECT_TRUE(view.modal.footerActions.empty());
 }
 
 /**
@@ -176,9 +171,9 @@ TEST(InputHintsTest, SharesOnlyStickClickArtworkBetweenGenericSteamAndXbox) {
 }
 
 /**
- * @brief Device details retain button labels and show glyphs only during gamepad input.
+ * @brief Device details show physical button artwork regardless of the UI input source.
  */
-TEST(InputHintsTest, ShowsMappedControllerExtrasWithActiveGamepadGlyphs) {
+TEST(InputHintsTest, ShowsMappedControllerExtrasWithoutNavigationHints) {
   auto state = app::create_initial_state();
   app::ControllerDialog details {"Switch 2 Pro Controller", {"Wireless connection"}, {}, {}, {{"GameChat", "icons\\gamepads\\nintendo\\chat.svg"}}};
   EXPECT_TRUE(app::show_controller_dialog(state, details));
@@ -186,7 +181,8 @@ TEST(InputHintsTest, ShowsMappedControllerExtrasWithActiveGamepadGlyphs) {
   const auto withoutGamepad = ui::build_shell_view_model(state, {}).modal;
   ASSERT_EQ(withoutGamepad.controllerButtons.size(), 1);
   EXPECT_EQ(withoutGamepad.controllerButtons[0].label, "GameChat");
-  EXPECT_TRUE(withoutGamepad.controllerButtons[0].iconAssetPath.empty());
+  EXPECT_EQ(withoutGamepad.controllerButtons[0].iconAssetPath, details.extraButtons[0].iconAssetPath);
+  EXPECT_TRUE(withoutGamepad.footerActions.empty());
 
   state.shell.inputDevice = input::UiInputDevice::gamepad;
   state.shell.gamepadGlyphs = input::GamepadGlyphs::switch_2_pro;

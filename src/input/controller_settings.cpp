@@ -84,11 +84,21 @@ namespace {
    * @param gamepad Open gamepad, if available.
    * @return Connection label for the device details.
    */
-  const char *controller_connection_label(const char *name, SDL_Gamepad *gamepad) {
+  std::string controller_connection_label(const char *name, SDL_Gamepad *gamepad) {
     if (name != nullptr && input::is_xbox_wireless_adapter_gamepad(name)) {
       return "Wireless connection via Xbox Wireless Adapter";
     }
     if (gamepad != nullptr) {
+#ifdef NXDK
+      // XBDK's XID driver reports the numbered physical port as the SDL player index.
+      if (input::gamepad_glyphs(SDL_GetGamepadID(gamepad)) == input::GamepadGlyphs::xbox_original) {
+        const int port = SDL_GetGamepadPlayerIndex(gamepad);
+        if (port >= 0 && port < 4) {
+          return "Connected through USB port " + std::to_string(port + 1) + ".";
+        }
+        return "Connected through USB.";
+      }
+#endif
       const auto connection = SDL_GetGamepadConnectionState(gamepad);
       if (connection == SDL_JOYSTICK_CONNECTION_WIRELESS) {
         return "Wireless connection";
@@ -100,24 +110,23 @@ namespace {
     return "Connected through SDL.";
   }
 
-  /**
-   * @brief Show the connection and additional controls for a connected SDL device.
-   * @param state Receives the device details dialog.
-   * @param id SDL instance ID selected in Settings.
-   */
-  void show_gamepad_details(app::ClientState &state, SDL_JoystickID id) {
+}  // namespace
+
+namespace input {
+  void show_gamepad_details(app::ClientState &state, SDL_JoystickID id, bool bluetooth) {
     const auto *name = SDL_GetGamepadNameForID(id);
     app::ControllerDialog details {name != nullptr ? name : "Gamepad", {}, {}, {}};
     auto *gamepad = SDL_GetGamepadFromID(id);
     if (gamepad != nullptr) {
       add_extra_buttons(gamepad, details);
     }
-    details.lines.emplace_back(controller_connection_label(name, gamepad));
+    details.lines.emplace_back(bluetooth ? "Bluetooth connected" : controller_connection_label(name, gamepad));
+#ifdef NXDK
+    details.backAction = bluetooth ? "bluetooth-controls-back" : "xbox-devices";
+#endif
     app::show_controller_dialog(state, std::move(details));
   }
-}  // namespace
 
-namespace input {
   void update_platform_gamepads() {
 #ifdef NXDK
     xbox_controllers::update_gamepads();
@@ -127,6 +136,10 @@ namespace input {
   bool refresh_controller_settings(app::ClientState &state) {
     const bool showingOptions = state.shell.activeScreen == app::ScreenId::settings && state.settings.selectedCategory == app::SettingsCategory::input;
     std::vector<ui::MenuItem> options;
+#ifdef NXDK
+    bool changed = xbox_controllers::refresh(state, showingOptions ? &options : nullptr);
+#else
+    bool changed = false;
     if (showingOptions) {
       int count = 0;
       const std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count), &SDL_free);
@@ -139,9 +152,6 @@ namespace input {
         options.push_back({"gamepads-empty", "No gamepads connected", {}, false});
       }
     }
-    bool changed = false;
-#ifdef NXDK
-    changed = xbox_controllers::refresh(state, showingOptions ? &options : nullptr);
 #endif
     if (showingOptions) {
       changed = app::set_controller_options(state, std::move(options)) || changed;

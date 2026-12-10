@@ -7,6 +7,7 @@
 
 // standard includes
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <utility>
 
@@ -42,13 +43,34 @@ namespace input {
   StreamInput::StreamInput(Sink sink):
       sink_(std::move(sink)) {}
 
+  void StreamInput::configure_host(std::string_view appVersion) {
+    constexpr int GAMESTREAM_CONTROLLER_LIMIT = 4;
+    // Match moonlight-common-c's Sunshine marker in the fourth appversion component.
+    // GameStream folds higher indices back onto slots 0–3.
+    for (int component = 0; component < 3; ++component) {
+      const auto separator = appVersion.find('.');
+      if (separator == std::string_view::npos) {
+        controllerLimit_ = GAMESTREAM_CONTROLLER_LIMIT;
+        return;
+      }
+      appVersion.remove_prefix(separator + 1);
+    }
+    int build = 0;
+    const auto result = std::from_chars(appVersion.data(), appVersion.data() + appVersion.size(), build);
+    controllerLimit_ = result.ec == std::errc {} && build < 0 ? MAX_STREAM_CONTROLLERS : GAMESTREAM_CONTROLLER_LIMIT;
+  }
+
+  int StreamInput::controller_limit() const {
+    return controllerLimit_;
+  }
+
   std::int64_t StreamInput::slot_device(unsigned int slot) const {
-    return slot < slots_.size() ? slots_[slot].device : -1;
+    return slot < static_cast<unsigned>(controllerLimit_) ? slots_[slot].device : -1;
   }
 
   std::uint16_t StreamInput::active_mask() const {
     std::uint16_t mask = 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < controllerLimit_; ++i) {
       if (slots_[i].device != -1) {
         mask |= 1U << i;
       }
@@ -60,12 +82,12 @@ namespace input {
     if (device < 0) {
       return -1;
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < controllerLimit_; ++i) {
       if (slots_[i].device == device) {
         return i;
       }
     }
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < controllerLimit_; ++i) {
       if (slots_[i].device == -1) {
         slots_[i] = {};
         slots_[i].device = device;
@@ -83,8 +105,17 @@ namespace input {
     slots_[slot].last = state;
   }
 
+  void StreamInput::clear_inactive_controller_slots() {
+    for (int slot = 0; slot < controllerLimit_; ++slot) {
+      if (slots_[slot].device == -1) {
+        // Sunshine applies each mask bit only when a packet arrives for that slot.
+        send_controller(slot, {});
+      }
+    }
+  }
+
   void StreamInput::disconnect(std::int64_t device) {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < controllerLimit_; ++i) {
       if (slots_[i].device == device) {
         if (mouseDevice_ == device) {
           set_mouse_device(-1);
@@ -96,7 +127,7 @@ namespace input {
   }
 
   void StreamInput::controller(std::int64_t device, ControllerState state) {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < controllerLimit_; ++i) {
       auto &slot = slots_[i];
       if (slot.device != device) {
         continue;
@@ -140,7 +171,7 @@ namespace input {
     mouseX_ = 0;
     mouseY_ = 0;
     mouseElapsed_ = 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < controllerLimit_; ++i) {
       if (slots_[i].device != -1 && (slots_[i].device == previous || slots_[i].device == device)) {
         if (!equal(slots_[i].last, {})) {
           send_controller(i, {});
@@ -250,7 +281,7 @@ namespace input {
 
   void StreamInput::release_all() {
     mouseElapsed_ = 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < controllerLimit_; ++i) {
       if (slots_[i].device != -1 && !equal(slots_[i].last, {})) {
         send_controller(i, {});
       }

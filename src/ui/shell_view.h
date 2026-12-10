@@ -6,6 +6,7 @@
 
 // standard includes
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -66,6 +67,7 @@ namespace ui {
     bool checked = false;  ///< True when the row represents an enabled option.
     std::string iconAssetPath;  ///< Optional icon displayed to the left of a menu label.
     bool checkable = false;  ///< Draw a checkbox for both checked and unchecked toggle values.
+    std::string statusIconAssetPath {};  ///< Optional status icon at the trailing edge.
   };
 
   /**
@@ -177,7 +179,10 @@ namespace ui {
     std::vector<ShellActionRow> actions;  ///< Modal action rows.
     std::vector<ShellFooterAction> footerActions;  ///< Footer actions displayed while a modal is open.
     std::vector<ShellFooterAction> controllerButtons;  ///< Device glyphs shown as information above the footer.
+    int minimumActionRows = 0;  ///< Reserve a stable list height as live controller actions change.
     std::optional<StreamStartupStep> streamStartupStep;  ///< Replaces the busy footer with a stepped progress bar.
+    std::shared_ptr<const std::vector<std::string>> document;  ///< Paragraphs in the scrollable document body.
+    std::size_t documentOffset = 0;  ///< First requested line after wrapping the paragraphs.
   };
 
   /**

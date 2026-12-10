@@ -16,6 +16,7 @@
 #include <Limelight.h>
 
 // local includes
+#include "src/input/controller_protocol.h"
 #include "src/input/shell_controller.h"
 #include "src/logging/log_file.h"
 #include "src/logging/logger.h"
@@ -155,29 +156,22 @@ namespace {
   }
 
   /**
-   * @brief Select the protocol controller family from SDL's detected type.
+   * @brief Report an SDL gamepad family with model detail when the host advertises support.
    * @param pad Connected SDL gamepad.
-   * @return Host controller family.
+   * @return Controller arrival type byte.
    */
   std::uint8_t controller_type(SDL_Gamepad *pad) {
-    switch (SDL_GetRealGamepadType(pad)) {
-      case SDL_GAMEPAD_TYPE_XBOX360:
-      case SDL_GAMEPAD_TYPE_XBOXONE:
-        return LI_CTYPE_XBOX;
-      case SDL_GAMEPAD_TYPE_PS3:
-      case SDL_GAMEPAD_TYPE_PS4:
-      case SDL_GAMEPAD_TYPE_PS5:
-        return LI_CTYPE_PS;
-      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
-      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
-      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
-        return LI_CTYPE_NINTENDO;
-      case SDL_GAMEPAD_TYPE_STEAM:
-        return LI_CTYPE_STEAM;
-      default:
-        return LI_CTYPE_UNKNOWN;
-    }
+    using input::ControllerFamily;
+    static_assert(static_cast<std::uint8_t>(ControllerFamily::unknown) == LI_CTYPE_UNKNOWN);
+    static_assert(static_cast<std::uint8_t>(ControllerFamily::xbox) == LI_CTYPE_XBOX);
+    static_assert(static_cast<std::uint8_t>(ControllerFamily::playstation) == LI_CTYPE_PS);
+    static_assert(static_cast<std::uint8_t>(ControllerFamily::nintendo) == LI_CTYPE_NINTENDO);
+    static_assert(static_cast<std::uint8_t>(ControllerFamily::steam) == LI_CTYPE_STEAM);
+    const auto realType = SDL_GetRealGamepadType(pad);
+    const auto mappedType = SDL_GetGamepadType(pad);
+    const bool switch2Pro = (realType == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO || mappedType == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO) &&
+                            input::gamepad_glyphs(SDL_GetGamepadID(pad)) == input::GamepadGlyphs::switch_2_pro;
+    return input::controller_arrival_type(LiGetHostFeatureFlags(), realType, mappedType, SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad), switch2Pro);
   }
 
   /**
@@ -202,6 +196,8 @@ namespace {
                               (SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) ? LI_CCAP_GYRO : 0) |
                               (touchpads > 0 ? LI_CCAP_TOUCHPAD : 0) | (touchpads > 1 ? LI_CCAP_DUAL_TOUCHPAD : 0) |
                               LI_CCAP_BATTERY_STATE;
+    const auto *name = SDL_GetGamepadName(pad);
+    logging::info("input", "Reporting gamepad slot " + std::to_string(packet.slot) + ": SDL instance " + std::to_string(SDL_GetGamepadID(pad)) + " (" + (name != nullptr ? name : "Unknown controller") + ")");
     LiSendControllerArrivalEvent(packet.slot, packet.mask, controller_type(pad), buttons, capabilities);
     int percentage = -1;
     const auto power = SDL_GetGamepadPowerInfo(pad, &percentage);
@@ -399,7 +395,7 @@ namespace streaming {
           }
         }
         auto outgoing = packet;
-        if (packet.type == input::StreamPacketType::controller && packet.slot >= 0 && packet.slot < 4) {
+        if (packet.type == input::StreamPacketType::controller && packet.slot >= 0 && packet.slot < router_.controller_limit()) {
           latestHostController_[packet.slot] = packet.controller;
           if (packet.slot == pulseSlot_) {
             outgoing.controller.buttonFlags |= pulseButtons_;
@@ -410,7 +406,7 @@ namespace streaming {
   }
 
   int StreamControls::gamepad_slot(SDL_JoystickID device) const {
-    for (int slot = 0; slot < static_cast<int>(devices_.size()); ++slot) {
+    for (int slot = 0; slot < router_.controller_limit(); ++slot) {
       if (router_.slot_device(slot) == device) {
         return slot;
       }
@@ -433,7 +429,8 @@ namespace streaming {
   }
 
   void StreamControls::set_controller_led(unsigned int slot, std::uint32_t rgb) {
-    if (SDL_Gamepad *pad = SDL_GetGamepadFromID(router_.slot_device(slot)); pad != nullptr) {
+    const auto device = router_.slot_device(slot);
+    if (auto *pad = device < 0 ? nullptr : SDL_GetGamepadFromID(device); pad != nullptr) {
       SDL_SetGamepadLED(pad, (rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
     }
   }
@@ -506,8 +503,10 @@ namespace streaming {
     close();
   }
 
-  void StreamControls::reset(SDL_Gamepad *controller) {
+  void StreamControls::reset(SDL_Gamepad *controller, std::string_view appVersion) {
     close();
+    router_.configure_host(appVersion);
+    controllerSlotsSynchronized_ = false;
     devices_[0].handle = controller;
     if (controller != nullptr) {
       devices_[0].shortcuts = shortcut_bindings(controller);
@@ -573,7 +572,8 @@ namespace streaming {
         return;
       }
     }
-    for (auto &device : devices_) {
+    for (int index = 0; index < router_.controller_limit(); ++index) {
+      auto &device = devices_[index];
       if (device.handle == nullptr) {
         device = {};
         device.handle = SDL_OpenGamepad(instance);
@@ -854,17 +854,6 @@ namespace streaming {
       return;
     }
     auto &navigation = controls_.navigation_;
-    const bool pointerActivity =
-      (event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which != SDL_TOUCH_MOUSEID && (event.motion.xrel != 0 || event.motion.yrel != 0)) ||
-      (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.which != SDL_TOUCH_MOUSEID) ||
-      (event.type == SDL_EVENT_MOUSE_WHEEL && event.wheel.which != SDL_TOUCH_MOUSEID) ||
-      event.type == SDL_EVENT_FINGER_DOWN;
-    if (pointerActivity && navigation.inputDevice != input::UiInputDevice::none) {
-      navigation.inputDevice = input::UiInputDevice::none;
-      navigation.keyboard.reset();
-      navigation.controller.reset();
-      controls_.panel_.dirty = true;
-    }
     const bool triggerAxis = event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
     const bool gamepadActivity = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (triggerAxis ? event.gaxis.value >= 16000 : std::abs(static_cast<int>(event.gaxis.value)) >= input::StreamMenu::WHEEL_DEADZONE));
     if (gamepadActivity) {
@@ -1176,7 +1165,7 @@ namespace streaming {
         device = {};
       }
     }
-    // Recover a fifth device that was waiting when the four slots were occupied.
+    // Recover a connected gamepad that was waiting for a free stream slot.
     controls_.open_connected_gamepads();
   }
 
@@ -1393,6 +1382,10 @@ namespace streaming {
     for (auto &device : devices_) {
       events_.update_device(device, active, now);
     }
+    if (active && !controllerSlotsSynchronized_) {
+      router_.clear_inactive_controller_slots();
+      controllerSlotsSynchronized_ = true;
+    }
     if (pulseSlot_ >= 0 && (static_cast<Sint32>(now - pulseUntil_) >= 0 || (router_.active_mask() & (1U << pulseSlot_)) == 0)) {
       events_.release_pulse();
     }
@@ -1490,7 +1483,7 @@ namespace streaming {
   }
 
   void StreamControls::render_hint(SDL_Renderer *renderer, TTF_Font *font, const char *asset, const char *key, const char *text, SDL_Rect bounds, bool compact) {
-    if (bounds.w <= 0 || bounds.h <= 0) {
+    if (navigation_.inputDevice == input::UiInputDevice::none || bounds.w <= 0 || bounds.h <= 0) {
       return;
     }
     const bool gamepad = navigation_.inputDevice == input::UiInputDevice::gamepad;
@@ -1571,7 +1564,7 @@ namespace streaming {
       default:
         break;
     }
-    if (cell.width > 2 && shortcutIcon != nullptr && (!keyboardInput || *shortcutKey != '\0')) {
+    if (navigation_.inputDevice != input::UiInputDevice::none && cell.width > 2 && shortcutIcon != nullptr && (!keyboardInput || *shortcutKey != '\0')) {
       if (cell.height > 1) {
         panel_.label(renderer, font, text, {key.x + 2, key.y + 2, key.w - 4, key.h / 2}, {false, false, true});
         render_hint(renderer, font, shortcutIcon, shortcutKey, "", {key.x + 2, key.y + key.h / 2, key.w - 4, key.h / 2 - 2}, cell.key != input::StreamMenu::KEYBOARD_CAPS_KEY && cell.key != 46);
@@ -1808,7 +1801,12 @@ namespace streaming {
     for (int i = 0; i < 3; ++i) {
       SDL_Rect button {card.x + 16 + i * (card.w - 24) / 3, card.y + card.h - line * 2, (card.w - 48) / 3, line + 12};
       ui::draw_dialog_round_rect(renderer, button, {28, 40, 61, 255}, 6);
-      render_hint(renderer, font, buttons[i], keys[i], labels[i], {button.x + 4, button.y, button.w - 8, button.h});
+      const SDL_Rect label {button.x + 4, button.y, button.w - 8, button.h};
+      if (navigation_.inputDevice == input::UiInputDevice::none) {
+        panel_.label(renderer, font, labels[i], label, {false, false, true});
+      } else {
+        render_hint(renderer, font, buttons[i], keys[i], labels[i], label);
+      }
     }
   }
 

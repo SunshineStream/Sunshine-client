@@ -15,6 +15,42 @@
 // lib includes
 #include <lizardbyte/common/testing.h>
 
+// local includes
+#include "src/input/controller_protocol.h"
+
+/**
+ * @brief A supporting host receives transport-independent model hints and the legacy family.
+ */
+TEST(ControllerProtocolTest, EncodesModelHints) {
+  const auto feature = input::HOST_FEATURE_CONTROLLER_MODEL;
+  const auto xbox = SDL_GAMEPAD_TYPE_XBOXONE;
+  EXPECT_EQ(input::controller_arrival_type(feature, xbox, xbox, 0x045E, 0x02EA, false), 0x21);
+  EXPECT_EQ(input::controller_arrival_type(feature, xbox, xbox, 0x045E, 0x0B20, false), 0x21);
+  EXPECT_EQ(input::controller_arrival_type(feature, xbox, xbox, 0x24C6, 0x542A, false), 0x21);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_UNKNOWN, xbox, 0x24C6, 0x542A, false), 0x21);
+  EXPECT_EQ(input::controller_arrival_type(feature, xbox, xbox, 0x045E, 0x0B12, false), 0x31);
+  EXPECT_EQ(input::controller_arrival_type(feature, xbox, xbox, 0x045E, 0x0B13, false), 0x31);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_XBOX360, xbox, 0, 0, false), 0x11);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_PS4, xbox, 0, 0, false), 0x42);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_PS5, xbox, 0, 0, false), 0x52);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, xbox, 0, 0, false), 0x63);
+}
+
+/**
+ * @brief Older hosts and controllers without exact profiles continue to receive family values.
+ */
+TEST(ControllerProtocolTest, KeepsLegacyFamilyForUnsupportedModelsAndHosts) {
+  const auto feature = input::HOST_FEATURE_CONTROLLER_MODEL;
+  const auto xbox = SDL_GAMEPAD_TYPE_XBOXONE;
+  EXPECT_EQ(input::controller_arrival_type(0x02, xbox, xbox, 0x045E, 0x0B13, false), 0x01);
+  EXPECT_EQ(input::controller_arrival_type(0, SDL_GAMEPAD_TYPE_UNKNOWN, xbox, 0x24C6, 0x542A, false), 0x00);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_PS3, xbox, 0, 0, false), 0x02);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO, xbox, 0, 0, true), 0x03);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR, xbox, 0, 0, false), 0x03);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_STEAM, xbox, 0, 0, false), 0x04);
+  EXPECT_EQ(input::controller_arrival_type(feature, SDL_GAMEPAD_TYPE_GAMECUBE, SDL_GAMEPAD_TYPE_GAMECUBE, 0, 0, false), 0x00);
+}
+
 /**
  * @brief Stable controller handle whose device can disappear from enumeration while its reference remains open.
  */

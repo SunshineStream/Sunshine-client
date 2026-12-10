@@ -734,13 +734,26 @@ namespace {
       case app::ModalId::controller:
         viewModel->modal.title = state.controllerDialog.title;
         viewModel->modal.lines = state.controllerDialog.lines;
+        viewModel->modal.document = state.controllerDialog.document;
+        viewModel->modal.documentOffset = state.modal.documentOffset;
+        viewModel->modal.minimumActionRows = state.controllerDialog.minimumActionRows;
         for (const auto &button : state.controllerDialog.extraButtons) {
-          const bool showGlyph = state.shell.inputDevice == input::UiInputDevice::gamepad;
-          viewModel->modal.controllerButtons.push_back({button.iconAssetPath, button.label, showGlyph ? button.iconAssetPath : std::string {}, {}, false});
+          viewModel->modal.controllerButtons.push_back({button.iconAssetPath, button.label, button.iconAssetPath, {}, false});
         }
         for (std::size_t index = 0; index < state.controllerDialog.actions.size(); ++index) {
           const auto &action = state.controllerDialog.actions[index];
-          viewModel->modal.actions.push_back({action.id, action.label, action.enabled, index == state.modal.selectedActionIndex});
+          viewModel->modal.actions.push_back({action.id, action.label, action.enabled, index == state.modal.selectedActionIndex, action.checked.value_or(false), action.iconAssetPath, action.checked.has_value(), action.statusIconAssetPath});
+        }
+        if (!state.controllerDialog.backAction.empty()) {
+          if (!viewModel->modal.actions.empty()) {
+            viewModel->modal.footerActions.push_back({"select", "Select", "icons\\gamepads\\south.svg", {}, true});
+          }
+          if (viewModel->modal.document) {
+            viewModel->modal.footerActions.push_back({"scroll", "Scroll", "icons\\gamepads\\lb.svg", "icons\\gamepads\\rb.svg", false});
+            viewModel->modal.footerActions.push_back({"fast-scroll", "Fast scroll", "icons\\gamepads\\lt.svg", "icons\\gamepads\\rt.svg", false});
+          }
+          const auto &label = state.controllerDialog.backLabel;
+          viewModel->modal.footerActions.push_back({"back", label.empty() ? "Back" : label, "icons\\gamepads\\east.svg", {}, false});
         }
         return;
       case app::ModalId::directory_picker:
@@ -935,6 +948,15 @@ namespace {
    * @param viewModel Receives contextual helpers throughout the shell.
    */
   void fill_input_hints(const app::ClientState &state, ui::ShellViewModel &viewModel) {
+    if (state.shell.inputDevice == input::UiInputDevice::none) {
+      viewModel.frame.footerActions.clear();
+      viewModel.keypad.footerActions.clear();
+      viewModel.modal.footerActions.clear();
+      for (auto &notification : viewModel.notification.items) {
+        notification.actions.clear();
+      }
+      return;
+    }
     if (viewModel.modal.visible && !viewModel.modal.busy && viewModel.modal.footerActions.empty()) {
       if (viewModel.modal.actions.empty()) {
         viewModel.modal.footerActions = {{"close", "Close", "icons\\gamepads\\east.svg", {}, false}};
@@ -977,13 +999,13 @@ namespace ui {
   }
 
   bool same_action_dialog_content(const ShellModalView &previous, const ShellModalView &current) {
-    if (previous.folderBrowser != current.folderBrowser || previous.compactBody != current.compactBody || !previous.visible || !current.visible || previous.busy || current.busy || previous.title != current.title || previous.iconAssetPath != current.iconAssetPath || previous.lines != current.lines || previous.actions.size() != current.actions.size()) {
+    if (previous.document || current.document || previous.folderBrowser != current.folderBrowser || previous.compactBody != current.compactBody || previous.minimumActionRows != current.minimumActionRows || !previous.visible || !current.visible || previous.busy || current.busy || previous.title != current.title || previous.iconAssetPath != current.iconAssetPath || previous.lines != current.lines || previous.actions.size() != current.actions.size()) {
       return false;
     }
     for (std::size_t i = 0; i < current.actions.size(); ++i) {
       const auto &a = previous.actions[i];
       const auto &b = current.actions[i];
-      if (std::tie(a.id, a.label, a.enabled, a.checked, a.iconAssetPath, a.checkable) != std::tie(b.id, b.label, b.enabled, b.checked, b.iconAssetPath, b.checkable)) {
+      if (std::tie(a.id, a.label, a.enabled, a.checked, a.iconAssetPath, a.checkable, a.statusIconAssetPath) != std::tie(b.id, b.label, b.enabled, b.checked, b.iconAssetPath, b.checkable, b.statusIconAssetPath)) {
         return false;
       }
     }

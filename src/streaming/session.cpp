@@ -1805,7 +1805,6 @@ namespace streaming {
     }
 
     enable_stream_controller_events();
-    resources.controller.reset(open_primary_controller(preferredController));
     resources.controller.configure(settings.controls.screenshotDirectory, settings.controls.keyboardDockTop, app::screenshot_source(host, app));
     ScopedThreadPriority streamThreadPriority(SDL_THREAD_PRIORITY_HIGH);
 
@@ -1860,6 +1859,7 @@ namespace streaming {
     startContext.connectionState = &connectionState;
     startContext.mediaBackend = &resources.mediaBackend;
     configure_stream_start_context(launchResult, remoteInputKey, remoteInputIv, negotiatedOutputMode, streamParameters, &startContext);
+    resources.controller.reset(open_primary_controller(preferredController), startContext.appVersion);
     if (startContext.appVersion != startContext.reportedAppVersion) {
       logging::info(
         "stream",

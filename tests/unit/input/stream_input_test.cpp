@@ -35,25 +35,39 @@ public:
 };
 
 /**
- * @brief Four controllers arrive independently, and a removed slot is reused without shifting players.
+ * @brief All 16 Sunshine slots arrive independently and a removed slot is reused without shifting players.
  */
-TEST_F(StreamInputTest, MaintainsFourStableSlotsAndRemovalMask) {
+TEST_F(StreamInputTest, MaintainsSixteenStableSlotsAndRemovalMask) {
+  router.configure_host("7.1.431.-1");
+  ASSERT_EQ(router.controller_limit(), 16);
   EXPECT_EQ(router.connect(-1), -1);
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 16; ++i) {
     EXPECT_EQ(router.connect(10 + i), i);
     EXPECT_EQ(router.slot_device(i), 10 + i);
     ASSERT_EQ(packets.size(), static_cast<std::size_t>((i + 1) * 2));
-    EXPECT_EQ(packets[packets.size() - 2].type, input::StreamPacketType::arrival);
-    EXPECT_EQ(packets.back().mask, (1 << (i + 1)) - 1);
+    const auto &arrival = packets[packets.size() - 2];
+    EXPECT_EQ(arrival.type, input::StreamPacketType::arrival);
+    EXPECT_EQ(arrival.slot, i);
+    EXPECT_EQ(arrival.mask, (1U << (i + 1)) - 1);
+    EXPECT_EQ(packets.back().mask, arrival.mask);
   }
   EXPECT_EQ(router.connect(12), 2);
   EXPECT_EQ(router.connect(99), -1);
-  EXPECT_EQ(router.active_mask(), 15);
+  EXPECT_EQ(router.active_mask(), 0xffff);
+  router.controller(25, {A_FLAG});
+  EXPECT_EQ(packets.back().slot, 15);
+  EXPECT_EQ(packets.back().mask, 0xffff);
+  EXPECT_EQ(packets.back().controller.buttonFlags, A_FLAG);
+  router.release_all();
+  EXPECT_EQ(packets.back().slot, 15);
+  EXPECT_EQ(packets.back().controller.buttonFlags, 0);
+
   router.disconnect(11);
   EXPECT_EQ(router.slot_device(1), -1);
-  EXPECT_EQ(router.slot_device(4), -1);
+  EXPECT_EQ(router.slot_device(16), -1);
+  EXPECT_EQ(router.slot_device(15), 25);
   EXPECT_EQ(packets.back().slot, 1);
-  EXPECT_EQ(packets.back().mask, 13);
+  EXPECT_EQ(packets.back().mask, 0xfffd);
   EXPECT_EQ(packets.back().controller.buttonFlags, 0);
   EXPECT_EQ(router.connect(99), 1);
   EXPECT_EQ(router.slot_device(1), 99);
@@ -62,6 +76,60 @@ TEST_F(StreamInputTest, MaintainsFourStableSlotsAndRemovalMask) {
   const auto count = packets.size();
   router.disconnect(400);
   EXPECT_EQ(packets.size(), count);
+
+  router.disconnect(25);
+  EXPECT_EQ(packets.back().slot, 15);
+  EXPECT_EQ(packets.back().mask, 0x7fff);
+}
+
+/**
+ * @brief GameStream sends at most four independent slots, including when clearing unused slots.
+ */
+TEST_F(StreamInputTest, PreservesGameStreamControllerLimit) {
+  router.configure_host("7.1.431.-invalid");
+  EXPECT_EQ(router.controller_limit(), 4);
+  router.configure_host("7.1.431");
+  EXPECT_EQ(router.controller_limit(), 4);
+  router.configure_host("7.1.431.0");
+  ASSERT_EQ(router.controller_limit(), 4);
+  for (int i = 0; i < 4; ++i) {
+    ASSERT_EQ(router.connect(i + 10), i);
+  }
+  EXPECT_EQ(router.connect(14), -1);
+  EXPECT_EQ(router.slot_device(4), -1);
+  EXPECT_EQ(router.active_mask(), 0x0f);
+  router.disconnect(11);
+  packets.clear();
+  router.clear_inactive_controller_slots();
+  ASSERT_EQ(packets.size(), 1U);
+  EXPECT_EQ(packets.front().slot, 1);
+  EXPECT_EQ(packets.front().mask, 0x0d);
+}
+
+/**
+ * @brief A resumed stream clears only absent slots, including holes between connected controllers.
+ */
+TEST_F(StreamInputTest, ClearsRetainedHostSlotsWithoutRecreatingActiveControllers) {
+  ASSERT_EQ(router.connect(10), 0);
+  ASSERT_EQ(router.connect(20), 1);
+  ASSERT_EQ(router.connect(30), 2);
+  router.disconnect(20);
+  packets.clear();
+
+  router.clear_inactive_controller_slots();
+
+  ASSERT_EQ(packets.size(), 14U);
+  EXPECT_EQ(packets[0].slot, 1);
+  EXPECT_EQ(packets[1].slot, 3);
+  EXPECT_EQ(packets.back().slot, 15);
+  for (const auto &packet : packets) {
+    EXPECT_EQ(packet.type, input::StreamPacketType::controller);
+    EXPECT_EQ(packet.mask, 0b0101);
+    EXPECT_EQ(packet.controller.buttonFlags, 0);
+  }
+  EXPECT_EQ(router.connect(10), 0);
+  EXPECT_EQ(router.connect(30), 2);
+  EXPECT_EQ(packets.size(), 14U);
 }
 
 /**

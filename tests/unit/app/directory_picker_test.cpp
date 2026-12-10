@@ -224,6 +224,7 @@ TEST(DirectoryPickerTest, BuildsScrollableFoldersAndControllerOrKeyboardNameEntr
   view = ui::build_shell_view_model(state, {});
   EXPECT_EQ(view.modal.lines.back(), "Cannot write here");
   start_folder_name(state);
+  state.shell.inputDevice = input::UiInputDevice::gamepad;
   view = ui::build_shell_view_model(state, {});
   EXPECT_FALSE(view.modal.visible);
   EXPECT_TRUE(view.keypad.visible);

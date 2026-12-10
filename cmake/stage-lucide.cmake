@@ -6,6 +6,7 @@ endif()
 file(MAKE_DIRECTORY "${LUCIDE_ASSET_DIR}/icons" "${LUCIDE_ASSET_DIR}/licenses")
 foreach(icon IN ITEMS
         activity
+        bluetooth
         camera
         chart-no-axes-combined
         circle-check
@@ -22,6 +23,7 @@ foreach(icon IN ITEMS
         monitor
         mouse
         network
+        radio
         panels-top-left
         pause
         power
@@ -30,6 +32,7 @@ foreach(icon IN ITEMS
         scroll-text
         settings
         share-2
+        usb
         volume-2
 )
     set(_icon_source "${LUCIDE_SOURCE_DIR}/icons/${icon}.svg")

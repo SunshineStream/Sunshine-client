@@ -42,6 +42,9 @@ enum class SDL_GamepadType {
   ps4,  ///< DualShock 4 family.
   ps5,  ///< DualSense family.
   nintendo_switch_pro,  ///< Nintendo Switch Pro family.
+  nintendo_switch_joycon_left,  ///< Left Joy-Con.
+  nintendo_switch_joycon_right,  ///< Right Joy-Con.
+  nintendo_switch_joycon_pair,  ///< Combined Joy-Cons.
   gamecube,  ///< GameCube family.
   steam,  ///< Steam Controller family.
 };
@@ -53,6 +56,9 @@ inline constexpr auto SDL_GAMEPAD_TYPE_PS3 = SDL_GamepadType::ps3;  ///< DualSho
 inline constexpr auto SDL_GAMEPAD_TYPE_PS4 = SDL_GamepadType::ps4;  ///< DualShock 4 family.
 inline constexpr auto SDL_GAMEPAD_TYPE_PS5 = SDL_GamepadType::ps5;  ///< DualSense family.
 inline constexpr auto SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO = SDL_GamepadType::nintendo_switch_pro;  ///< Nintendo Switch Pro family.
+inline constexpr auto SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT = SDL_GamepadType::nintendo_switch_joycon_left;  ///< Left Joy-Con.
+inline constexpr auto SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT = SDL_GamepadType::nintendo_switch_joycon_right;  ///< Right Joy-Con.
+inline constexpr auto SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR = SDL_GamepadType::nintendo_switch_joycon_pair;  ///< Combined Joy-Cons.
 inline constexpr auto SDL_GAMEPAD_TYPE_GAMECUBE = SDL_GamepadType::gamecube;  ///< GameCube family.
 inline constexpr auto SDL_GAMEPAD_TYPE_STEAM = SDL_GamepadType::steam;  ///< Steam Controller family.
 

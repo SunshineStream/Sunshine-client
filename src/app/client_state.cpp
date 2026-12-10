@@ -814,6 +814,9 @@ namespace {
     if (state.modal.id == app::ModalId::stream_summary) {
       state.streamSummaryLines.clear();
     }
+    if (state.modal.id == app::ModalId::controller) {
+      state.controllerDialog.document.reset();
+    }
     state.modal = {};
     reset_confirmation(state);
   }
@@ -1735,7 +1738,7 @@ namespace {
       case app::ModalId::confirmation:
         return handle_confirmation_modal_activation(state, update);
       case app::ModalId::controller:
-        if (update != nullptr && state.modal.selectedActionIndex < state.controllerDialog.actions.size()) {
+        if (update != nullptr && state.modal.selectedActionIndex < state.controllerDialog.actions.size() && state.controllerDialog.actions[state.modal.selectedActionIndex].enabled) {
           update->requests.controllerAction = state.controllerDialog.actions[state.modal.selectedActionIndex].id;
         }
         return true;
@@ -1988,6 +1991,19 @@ namespace {
       return true;
     }
 
+    if (state.modal.id == app::ModalId::controller && state.controllerDialog.document) {
+      if (command == input::UiCommand::previous_page || command == input::UiCommand::fast_previous_page) {
+        const std::size_t step = command == input::UiCommand::previous_page ? 1 : 4;
+        state.modal.documentOffset -= std::min(state.modal.documentOffset, step);
+        return true;
+      }
+      if (command == input::UiCommand::next_page || command == input::UiCommand::fast_next_page) {
+        const std::size_t step = command == input::UiCommand::next_page ? 1 : 4;
+        state.modal.documentOffset = std::min(state.modal.documentMaxOffset, state.modal.documentOffset + step);
+        return true;
+      }
+    }
+
     if (command == input::UiCommand::move_up || command == input::UiCommand::move_left) {
       move_modal_selection(state, -1);
       return true;
@@ -2049,12 +2065,22 @@ namespace app {
   bool show_controller_dialog(ClientState &state, ControllerDialog dialog) {
     if (state.modal.id == ModalId::controller) {
       const auto &current = state.controllerDialog;
+      if (dialog.document != current.document) {
+        state.modal.documentOffset = 0;
+        state.modal.documentMaxOffset = 0;
+      }
       if (dialog.title == current.title && dialog.actions == current.actions && dialog.backAction == current.backAction) {
-        if (dialog.lines == current.lines && dialog.extraButtons == current.extraButtons) {
+        if (dialog.lines == current.lines && dialog.extraButtons == current.extraButtons && dialog.minimumActionRows == current.minimumActionRows && dialog.backLabel == current.backLabel && dialog.document == current.document) {
           return false;
         }
-      } else {
+      } else if (dialog.title != current.title || dialog.backAction != current.backAction) {
         state.modal.selectedActionIndex = 0;
+      } else {
+        const auto selected = state.modal.selectedActionIndex;
+        const auto it = std::find_if(dialog.actions.begin(), dialog.actions.end(), [&](const auto &item) {
+          return selected < current.actions.size() && item.id == current.actions[selected].id;
+        });
+        state.modal.selectedActionIndex = it == dialog.actions.end() ? 0 : static_cast<std::size_t>(it - dialog.actions.begin());
       }
     } else {
       open_modal(state, ModalId::controller);

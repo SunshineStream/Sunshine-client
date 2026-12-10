@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -193,6 +194,8 @@ namespace app {
   struct ModalState {
     ModalId id = ModalId::none;  ///< Currently active modal identifier.
     std::size_t selectedActionIndex = 0;  ///< Zero-based index of the highlighted modal action.
+    std::size_t documentOffset = 0;  ///< First visible line in the active document.
+    std::size_t documentMaxOffset = 0;  ///< Last valid scroll position reported by the renderer.
 
     /**
      * @brief Return whether a modal is currently active.
@@ -231,6 +234,9 @@ namespace app {
     std::vector<ui::MenuItem> actions;  ///< Available actions in display order.
     std::string backAction;  ///< Action to dispatch on Back, or empty to close.
     std::vector<ControllerButtonHint> extraButtons;  ///< Mapped extra controls displayed in device details.
+    int minimumActionRows = 0;  ///< Keep this many rows of space when live actions change.
+    std::string backLabel {};  ///< Override the Back hint for a cancellable operation.
+    std::shared_ptr<const std::vector<std::string>> document {};  ///< Scrollable paragraphs shared with the renderer.
   };
 
   /**

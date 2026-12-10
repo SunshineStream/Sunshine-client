@@ -131,7 +131,8 @@ Use the D-pad or left stick to navigate, **A** to select, **B** to go back and *
 actions. Move up from the first PC row to reach Settings, Support and Add Host.
 With a keyboard, hold the arrows to navigate, use **Enter** to select, **Esc** to go back, and **M**
 for host or app actions. Button hints follow the keyboard or the SDL gamepad driving the interface.
-Sunshine hides controller glyphs until a gamepad is used and when mouse or touch takes over.
+Sunshine shows shortcuts for the last keyboard or connected gamepad used for navigation. Mouse and
+touch input leave these shortcuts in place. With no active keyboard or gamepad, the shortcuts are hidden.
 Xbox, PlayStation, and GameCube use color glyphs. Switch Pro and Steam Controller (2nd generation)
 use white legends. Glyphs vary by model for controls such as the original Xbox White and Black buttons.
 Unidentified gamepads use generic glyphs for standard controls, Home, and Share.
@@ -282,22 +283,29 @@ Mouse mode uses the invoking controller's **left stick** for movement and **A / 
 clicks. Disable mouse mode through the wheels to use that controller for gameplay again.
 Other gamepads and physical keyboards and mice can be used at the same time.
 
-Up to four SDL-mapped gamepads can play together in a stream. Modern USB gamepads include Xbox 360,
-Xbox One and Series, DualShock 4, DualSense, Switch Pro, and the second-generation Steam Controller
-with a full-speed USB connection supported by XBDK.
+Sunshine streams can use up to 16 SDL-mapped gamepads, depending on what the client hardware can
+connect. Modern USB gamepads include Xbox 360, Xbox One and Series, DualShock 4, DualSense,
+Switch Pro, and the second-generation Steam Controller with a full-speed USB connection supported
+by XBDK.
 
-Open **Settings → Input** to find and pair a Bluetooth Classic controller, reconnect or forget a
-saved controller, or log Bluetooth reconnects.
-Put the controller in pairing mode before starting discovery. XBDK stores bonds per USB Bluetooth
-adapter under `E:\xbdk\bluetooth`.
+Open **Settings → Input → Devices** to see connected controllers and saved Bluetooth pairings.
+Select **Pair a Bluetooth controller**, put the controller in pairing mode, and choose it when it appears.
+The pairing dialog closes and a notification appears once XBDK saves the pairing.
+Select a saved device to reconnect or forget it. Reconnect logging is available under **Bluetooth adapter**.
+XBDK stores pairings per USB Bluetooth adapter under `E:\xbdk\bluetooth`.
 
 With a slim Xbox Wireless Adapter connected, press the pairing buttons on the adapter and controller.
-Paired controllers appear in **Input** as **Xbox Wireless Controller (Adapter)**, with **Share** in
+Paired controllers appear in **Devices** as **Xbox Wireless Controller (Adapter)**, with **Share** in
 the name when the controller exposes that button.
-If Sunshine offers a Realtek Bluetooth or Microsoft Xbox Wireless driver, select it in **Input**
-to review the download and approve or cancel it. The Xbox needs network access for the download.
-XBDK verifies the downloaded files and caches them under `E:\xbdk\drivers`. Follow the completion
-notification to reconnect the adapter if needed.
+Open **Settings → Input → Drivers** to see the pinned Realtek Bluetooth and Microsoft Xbox Wireless
+firmware versions and their installation status. Select a driver, then **Review firmware terms** to
+read the publisher's terms. Scroll with the shoulder buttons, the right stick, or **Page Up** and
+**Page Down**. The triggers or **Shift** with **Page Up** and **Page Down** scroll faster. Check **I
+agree to these terms** to enable **Download and install driver**. Use **B** to go back or cancel an active
+download. The Xbox needs network access and a correct clock to retrieve the terms and driver.
+Sunshine provisions XBDK's shared CA store under `E:\xbdk\certs` at startup and refreshes it when
+online. XBDK verifies the firmware files and caches them under `E:\xbdk\drivers`.
+Follow the completion notification to reconnect the adapter if needed.
 
 Standard USB boot keyboards and three-button boot mice are supported through Xbox-to-USB adapters
 attached to the controller ports. Devices must support HID boot protocol; mouse wheels, extra buttons
@@ -351,9 +359,11 @@ Performance Stats is disabled.
    source "${XDG_DATA_HOME:-$HOME/.local/share}/xbdk/activate.sh"
    xbdk-pacman -Syu \
        xbdk \
+       ca-certificates-update \
        driver-firmware \
        ffmpeg \
        jitterentropy \
+       libcurl \
        libusbohci \
        lwip \
        openssl \

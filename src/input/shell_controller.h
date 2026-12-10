@@ -45,6 +45,14 @@ namespace input {
   bool refresh_controller_settings(app::ClientState &state);
 
   /**
+   * @brief Show the connection type and mapped extra buttons for an SDL gamepad.
+   * @param state Receives the details dialog.
+   * @param id SDL instance ID selected in Settings.
+   * @param bluetooth Whether Back should return to a managed Xbox Bluetooth connection.
+   */
+  void show_gamepad_details(app::ClientState &state, SDL_JoystickID id, bool bluetooth = false);
+
+  /**
    * @brief Open SDL controller details or dispatch a platform management command.
    * @param state Receives controller dialog and notification state.
    * @param action Stable action ID selected in Settings or a controller dialog.

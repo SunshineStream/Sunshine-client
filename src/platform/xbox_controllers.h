@@ -28,6 +28,11 @@ namespace input::xbox_controllers {
   void update_gamepads();
 
   /**
+   * @brief Set up XBDK's shared trust store and libcurl on the title thread after network setup.
+   */
+  void initialize_firmware_https();
+
+  /**
    * @brief Poll Xbox controller workflows and append the current management options.
    * @param state Receives workflow feedback.
    * @param options Receives Xbox management rows while Settings → Input is visible.
@@ -43,7 +48,7 @@ namespace input::xbox_controllers {
   void activate(app::ClientState &state, std::string_view action);
 
   /**
-   * @brief Cancel and join the firmware worker, retire SDL gamepads, and stop wireless connections.
+   * @brief Join firmware workers, release libcurl, retire SDL gamepads, and stop wireless connections.
    */
   void shutdown();
 }  // namespace input::xbox_controllers

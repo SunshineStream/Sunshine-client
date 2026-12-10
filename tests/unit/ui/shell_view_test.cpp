@@ -291,12 +291,7 @@ namespace {
     ASSERT_EQ(viewModel.content.bodyLines.size(), 2U);
     EXPECT_EQ(viewModel.content.bodyLines.front(), "No PCs have been added yet.");
     EXPECT_EQ(viewModel.content.bodyLines[1], "Use Add Host to enter the address of your Sunshine PC.");
-    ASSERT_EQ(viewModel.frame.footerActions.size(), 2U);
-    EXPECT_EQ(viewModel.frame.footerActions[0].label, "Select");
-    EXPECT_TRUE(viewModel.frame.footerActions[0].iconAssetPath.empty());
-    EXPECT_EQ(viewModel.frame.footerActions[1].label, "Exit");
-    EXPECT_TRUE(viewModel.frame.footerActions[1].iconAssetPath.empty());
-    EXPECT_TRUE(viewModel.frame.footerActions[1].secondaryIconAssetPath.empty());
+    EXPECT_TRUE(viewModel.frame.footerActions.empty());
     EXPECT_FALSE(viewModel.overlay.visible);
   }
 
@@ -333,6 +328,7 @@ namespace {
                                 {"Living Room PC", test_support::kTestIpv4Addresses[test_support::kIpHostGridA], test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online},
                               });
     state.hosts.focusArea = app::HostsFocusArea::toolbar;
+    state.shell.inputDevice = input::UiInputDevice::keyboard;
 
     const ui::ShellViewModel viewModel = ui::build_shell_view_model(state, {});
 
@@ -353,6 +349,7 @@ namespace {
     state.addHostDraft.validationMessage = "That host is already saved";
     state.addHostDraft.connectionMessage =
       "Connected to " + std::string(test_support::kTestIpv4Addresses[test_support::kIpHostGridA]) + ":48000";
+    state.shell.inputDevice = input::UiInputDevice::gamepad;
 
     const ui::ShellViewModel viewModel = ui::build_shell_view_model(state, {});
 
@@ -665,6 +662,7 @@ namespace {
 
   TEST(ShellViewTest, BuildsTheAppsPageForASelectedPairedHost) {
     app::ClientState state = app::create_initial_state();
+    state.shell.inputDevice = input::UiInputDevice::gamepad;
     app::replace_hosts(state, {
                                 {"Office PC", test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online},
                               });
@@ -741,6 +739,7 @@ namespace {
 
   TEST(ShellViewTest, ShowsOnlyBackOnAppsScreenWhenNoVisibleAppIsSelected) {
     app::ClientState state = app::create_initial_state();
+    state.shell.inputDevice = input::UiInputDevice::gamepad;
     app::replace_hosts(state, {
                                 {"Office PC", test_support::kTestIpv4Addresses[test_support::kIpOffice], test_support::kTestPorts[test_support::kPortDefaultHost], app::PairingState::paired, app::HostReachability::online},
                               });

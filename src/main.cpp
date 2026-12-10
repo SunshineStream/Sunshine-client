@@ -406,6 +406,11 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
 #endif
 
   finish_startup_task(clientState, &startupTask);
+#ifdef NXDK
+  if constexpr (!app::SCREENSHOT_DEMO_ENABLED) {
+    input::xbox_controllers::initialize_firmware_https();
+  }
+#endif
   startup::log_video_modes(videoModeSelection);
 
   logging::info("app", "Starting interactive shell");

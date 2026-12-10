@@ -6,7 +6,9 @@
 #include "src/app/client_state.h"
 
 // standard includes
+#include <memory>
 #include <string>
+#include <vector>
 
 // lib includes
 #include <lizardbyte/common/testing.h>
@@ -38,6 +40,129 @@ TEST(ControllerSettingsTest, RetainsDeviceFocusAndDispatchesConfirmationActions)
   EXPECT_FALSE(app::show_controller_dialog(state, dialog));
   app::close_controller_dialog(state);
   EXPECT_FALSE(state.modal.active());
+}
+
+/**
+ * @brief Refreshing Xbox device status and order retains the selected device and blocks disabled actions.
+ */
+TEST(ControllerSettingsTest, KeepsSelectedDeviceDuringLiveUpdates) {
+  auto state = app::create_initial_state();
+  ui::MenuItem bluetooth {"bluetooth-device:1", "DualSense Wireless Controller", {}, true, "icons\\bluetooth.svg", "icons\\circle-x.svg"};
+  ui::MenuItem usb {"gamepad:2", "Original Xbox Controller", {}, true, "icons\\usb.svg", "icons\\circle-check.svg"};
+  ASSERT_TRUE(app::show_controller_dialog(state, {"Devices", {}, {usb, bluetooth}, "back"}));
+  app::handle_command(state, input::UiCommand::move_down);
+  bluetooth.statusIconAssetPath = "icons\\circle-check.svg";
+  ASSERT_TRUE(app::show_controller_dialog(state, {"Devices", {}, {bluetooth, usb}, "back"}));
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::activate).requests.controllerAction, bluetooth.id);
+
+  const auto view = ui::build_shell_view_model(state, {});
+  ASSERT_EQ(view.modal.actions.size(), 2U);
+  EXPECT_EQ(view.modal.actions[0].iconAssetPath, bluetooth.iconAssetPath);
+  EXPECT_EQ(view.modal.actions[0].statusIconAssetPath, bluetooth.statusIconAssetPath);
+
+  bluetooth.enabled = false;
+  ASSERT_TRUE(app::show_controller_dialog(state, {"Devices", {}, {bluetooth, usb}, "back"}));
+  EXPECT_TRUE(app::handle_command(state, input::UiCommand::activate).requests.controllerAction.empty());
+}
+
+/**
+ * @brief Live details reserve a fixed list height, and Back dispatches with or without a selected action.
+ */
+TEST(ControllerSettingsTest, ShowsNavigationInTheFooterAndKeepsLiveDialogHeight) {
+  auto state = app::create_initial_state();
+  state.shell.inputDevice = input::UiInputDevice::gamepad;
+  app::ControllerDialog dialog {"Bluetooth Controller", {"Bluetooth connected"}, {{"forget", "Forget device", {}, true}}, "devices", {}, 3};
+  ASSERT_TRUE(app::show_controller_dialog(state, dialog));
+  auto view = ui::build_shell_view_model(state, {}).modal;
+  EXPECT_EQ(view.minimumActionRows, 3);
+  ASSERT_EQ(view.actions.size(), 1U);
+  ASSERT_EQ(view.footerActions.size(), 2U);
+  EXPECT_EQ(view.footerActions.back().label, "Back");
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::back).requests.controllerAction, "devices");
+
+  dialog.actions.clear();
+  ASSERT_TRUE(app::show_controller_dialog(state, dialog));
+  view = ui::build_shell_view_model(state, {}).modal;
+  EXPECT_EQ(view.minimumActionRows, 3);
+  EXPECT_TRUE(view.actions.empty());
+  ASSERT_EQ(view.footerActions.size(), 1U);
+  EXPECT_EQ(view.footerActions.front().label, "Back");
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::back).requests.controllerAction, "devices");
+
+  dialog.backLabel = "Cancel";
+  ASSERT_TRUE(app::show_controller_dialog(state, dialog));
+  view = ui::build_shell_view_model(state, {}).modal;
+  ASSERT_EQ(view.footerActions.size(), 1U);
+  EXPECT_EQ(view.footerActions.front().label, "Cancel");
+}
+
+/**
+ * @brief Scrolling clamps at both ends and keeps the consent row focused.
+ */
+TEST(ControllerSettingsTest, ScrollsFirmwareTermsAndPreservesConsent) {
+  auto state = app::create_initial_state();
+  state.shell.inputDevice = input::UiInputDevice::gamepad;
+  app::ControllerDialog dialog {"Firmware terms", {}, {{"agree", "I agree", {}, true, {}, {}, false}, {"install", "Install", {}, false}}, "driver"};
+  dialog.document = std::make_shared<const std::vector<std::string>>(std::vector<std::string> {"First clause"});
+  ASSERT_TRUE(app::show_controller_dialog(state, dialog));
+  state.modal.documentMaxOffset = 6;
+  auto view = ui::build_shell_view_model(state, {}).modal;
+  ASSERT_EQ(view.footerActions.size(), 4U);
+  ASSERT_EQ(view.actions.size(), 2U);
+  EXPECT_EQ(view.footerActions[1].label, "Scroll");
+  EXPECT_EQ(view.footerActions[2].label, "Fast scroll");
+  EXPECT_TRUE(view.actions.front().checkable);
+  EXPECT_FALSE(view.actions.front().checked);
+  EXPECT_FALSE(view.actions.back().enabled);
+  app::handle_command(state, input::UiCommand::previous_page);
+  EXPECT_EQ(state.modal.documentOffset, 0U);
+  app::handle_command(state, input::UiCommand::next_page);
+  EXPECT_EQ(state.modal.documentOffset, 1U);
+  app::handle_command(state, input::UiCommand::fast_next_page);
+  EXPECT_EQ(state.modal.documentOffset, 5U);
+  app::handle_command(state, input::UiCommand::fast_next_page);
+  EXPECT_EQ(state.modal.documentOffset, 6U);
+  app::handle_command(state, input::UiCommand::previous_page);
+  EXPECT_EQ(state.modal.documentOffset, 5U);
+  EXPECT_EQ(ui::build_shell_view_model(state, {}).modal.documentOffset, 5U);
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::activate).requests.controllerAction, "agree");
+  app::handle_command(state, input::UiCommand::move_down);
+  EXPECT_NE(app::handle_command(state, input::UiCommand::activate).requests.controllerAction, "install");
+
+  dialog.actions.front().checked = true;
+  dialog.actions.back().enabled = true;
+  ASSERT_TRUE(app::show_controller_dialog(state, dialog));
+  EXPECT_EQ(state.modal.documentOffset, 5U);
+  view = ui::build_shell_view_model(state, {}).modal;
+  EXPECT_TRUE(view.actions.front().checked);
+  if (state.modal.selectedActionIndex == 0) {
+    app::handle_command(state, input::UiCommand::move_down);
+  }
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::activate).requests.controllerAction, "install");
+  EXPECT_EQ(app::handle_command(state, input::UiCommand::back).requests.controllerAction, "driver");
+
+  state.shell.inputDevice = input::UiInputDevice::keyboard;
+  view = ui::build_shell_view_model(state, {}).modal;
+  EXPECT_EQ(view.footerActions[1].keyLabel, "PgUp");
+  EXPECT_EQ(view.footerActions[1].secondaryKeyLabel, "PgDn");
+  app::handle_command(state, input::UiCommand::fast_previous_page);
+  EXPECT_EQ(state.modal.documentOffset, 1U);
+  dialog.document = std::make_shared<const std::vector<std::string>>(std::vector<std::string> {"Different terms"});
+  ASSERT_TRUE(app::show_controller_dialog(state, dialog));
+  EXPECT_EQ(state.modal.documentOffset, 0U);
+  EXPECT_EQ(state.modal.documentMaxOffset, 0U);
+}
+
+/** @brief Releasing the pairing dialog exposes the success notification on the settings screen. */
+TEST(ControllerSettingsTest, ShowsPairingNotificationWhenTheDialogCloses) {
+  auto state = app::create_initial_state();
+  state.shell.activeScreen = app::ScreenId::settings;
+  ASSERT_TRUE(app::show_controller_dialog(state, {"Pair a Bluetooth controller", {"Pairing..."}, {}, "devices"}));
+  app::show_notification(state, app::NotificationKind::success, "Bluetooth controller paired", "Wireless Controller", 5000);
+  EXPECT_FALSE(ui::build_shell_view_model(state, {}).notification.visible);
+  app::close_controller_dialog(state);
+  EXPECT_TRUE(ui::build_shell_view_model(state, {}).notification.visible);
+  EXPECT_EQ(state.shell.activeScreen, app::ScreenId::settings);
 }
 
 namespace {

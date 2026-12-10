@@ -36,13 +36,15 @@ jobs:
           submodules: recursive
 
       - name: Setup XBDK
-        uses: XbFoundry/xbdk@e9baad72b389e9c35c82e86c78749ba1a87cd3c6
+        uses: XbFoundry/xbdk@ff78958951abb7f3b6a5a1fa288f2c66c892fc71
         with:
           install: >-
+            ca-certificates-update
             driver-firmware
             ffmpeg
             googletest
             jitterentropy
+            libcurl
             libusbohci
             lwip
             openssl

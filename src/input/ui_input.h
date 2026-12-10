@@ -169,6 +169,14 @@ namespace input {
      * @return At most one directional step, or none at neutral or before a repeat is due.
      */
     UiCommand update_stick(short x, short y, std::uint32_t now);
+
+    /**
+     * @brief Convert a held vertical stick into repeating scroll commands.
+     * @param y Raw vertical axis value with positive values pointing down.
+     * @param now Monotonic time in milliseconds.
+     * @return Previous or next scroll command, or none inside the dead zone or between repeats.
+     */
+    UiCommand update_scroll_stick(short y, std::uint32_t now);
     /**
      * @brief Clear the held direction on a page or input-device transition.
      */
@@ -247,6 +255,7 @@ namespace input {
     std::uint32_t leftTriggerRepeatTick = 0;  ///< Press or repeat tick for this input.
     std::uint32_t rightTriggerRepeatTick = 0;  ///< Press or repeat tick for this input.
     ControllerNavigationHolds controllerNavigation;  ///< Directional repeat state.
+    DirectionNavigation documentScrollStick;  ///< Right-stick repeat state scoped to an open document.
 #ifdef SUNSHINE_NATIVE_CLIENT
     ShellTouchGesture touch;  ///< Active gesture used for shell navigation.
 #endif
