@@ -5,15 +5,17 @@
 #include "src/platform/firmware_terms.h"
 
 // standard includes
+#include <array>
 #include <cstdint>
+#include <optional>
 
 #ifdef NXDK
   // standard includes
-  #include <array>
   #include <memory>
   #include <new>
 
   // lib includes
+  #define CURL_STRICTER
   #include <curl/curl.h>
 #endif
 
@@ -26,23 +28,20 @@ namespace {
 
   /**
    * @brief Append one bounded chunk received by libcurl.
-   * @param data Received bytes.
-   * @param size libcurl always supplies an element size of one.
-   * @param count Received byte count.
-   * @param context Response string owned by the request.
+   * @param chunk Received bytes.
+   * @param body Response string owned by the request.
    * @return Bytes accepted, or CURL_WRITEFUNC_ERROR when the transfer must stop.
    */
-  std::size_t write_terms(char *data, [[maybe_unused]] std::size_t size, std::size_t count, void *context) noexcept {
-    auto &body = *static_cast<std::string *>(context);
-    if (count > DOCUMENT_LIMIT - body.size()) {
+  std::size_t write_terms(std::string_view chunk, std::string &body) noexcept {
+    if (chunk.size() > DOCUMENT_LIMIT - body.size()) {
       return CURL_WRITEFUNC_ERROR;
     }
     try {
-      body.append(data, count);
+      body.append(chunk);
     } catch (const std::bad_alloc &) {
       return CURL_WRITEFUNC_ERROR;
     }
-    return count;
+    return chunk.size();
   }
 
   /**
@@ -59,16 +58,13 @@ namespace {
       error = curl_multi_strerror(status);
       return CURLE_FAILED_INIT;
     }
-    while (!cancel.load()) {
+    while (status == CURLM_OK && !cancel.load()) {
       int running = 0;
       status = curl_multi_perform(multi, &running);
       if (status != CURLM_OK || running == 0) {
         break;
       }
       status = curl_multi_poll(multi, nullptr, 0, 100, nullptr);
-      if (status != CURLM_OK) {
-        break;
-      }
     }
     int remaining = 0;
     const auto *message = curl_multi_info_read(multi, &remaining);
@@ -105,8 +101,8 @@ namespace {
       output += static_cast<char>(code);
       return true;
     }
-    const int count = code < 0x800 ? 2 : code < 0x10000 ? 3 :
-                                                          4;
+    const int shortCount = code < 0x800 ? 2 : 3;
+    const int count = code < 0x10000 ? shortCount : 4;
     output += static_cast<char>((0xFF << (8 - count)) | (code >> (6 * (count - 1))));
     for (int shift = 6 * (count - 2); shift >= 0; shift -= 6) {
       output += static_cast<char>(0x80 | ((code >> shift) & 0x3F));
@@ -141,7 +137,8 @@ namespace {
       }
       return append_code_point(output, code == 160 ? 32 : code);
     }
-    constexpr std::string_view names[] {"amp", "lt", "gt", "quot", "apos", "nbsp"};
+    using namespace std::string_view_literals;
+    constexpr std::array names {"amp"sv, "lt"sv, "gt"sv, "quot"sv, "apos"sv, "nbsp"sv};
     constexpr std::string_view characters = "&<>\"' ";
     for (std::size_t index = 0; index < characters.size(); ++index) {
       if (entity == names[index]) {
@@ -150,6 +147,41 @@ namespace {
       }
     }
     return false;
+  }
+
+  /**
+   * @brief Consume an HTML tag, comment or raw-content element from the terms body.
+   * @param fragment Starts at the opening bracket and advances past the element.
+   * @return The visible tag name, an empty name for skipped content or nullopt for malformed HTML.
+   */
+  std::optional<std::string_view> take_html_tag(std::string_view &fragment) {
+    if (fragment.substr(0, 4) == "<!--") {
+      const auto end = fragment.find("-->");
+      if (end == std::string_view::npos) {
+        return std::nullopt;
+      }
+      fragment.remove_prefix(end + 3);
+      return std::string_view {};
+    }
+
+    const auto end = fragment.find('>');
+    if (end == std::string_view::npos) {
+      return std::nullopt;
+    }
+    const auto tag = fragment.substr(1, end - 1);
+    const auto name = tag.substr(0, tag.find_first_of(" /\r\n\t"));
+    fragment.remove_prefix(end + 1);
+    if (name != "script" && name != "style") {
+      return name;
+    }
+
+    const std::string_view closingTag = name == "script" ? "</script>" : "</style>";
+    const auto stop = fragment.find(closingTag);
+    if (stop == std::string_view::npos) {
+      return std::nullopt;
+    }
+    fragment.remove_prefix(stop + closingTag.size());
+    return std::string_view {};
   }
 
   /**
@@ -199,31 +231,14 @@ namespace {
         break;
       }
       fragment.remove_prefix(mark);
-      if (fragment.substr(0, 4) == "<!--") {
-        const auto end = fragment.find("-->");
-        if (end == std::string_view::npos) {
-          return {};
-        }
-        fragment.remove_prefix(end + 3);
-        continue;
-      }
-      const auto end = fragment.find('>');
-      if (end == std::string_view::npos) {
+      const auto tag = take_html_tag(fragment);
+      if (!tag) {
         return {};
       }
-      const auto tag = fragment.substr(1, end - 1);
-      const auto name = tag.substr(0, tag.find_first_of(" /\r\n\t"));
-      fragment.remove_prefix(end + 1);
-      if (name == "script" || name == "style") {
-        const auto stop = fragment.find(name == "script" ? "</script>" : "</style>");
-        if (stop == std::string_view::npos) {
-          return {};
-        }
-        fragment.remove_prefix(stop + name.size() + 3);
-      } else if (name == "p" || name == "li" || name == "h1" || name == "h2" || name == "h3" || name == "br" || name == "div") {
-        if (!output.empty() && output.back() != '\n') {
-          output += '\n';
-        }
+      const auto name = *tag;
+      const bool startsBlock = name == "p" || name == "li" || name == "h1" || name == "h2" || name == "h3" || name == "br" || name == "div";
+      if (startsBlock && !output.empty() && output.back() != '\n') {
+        output += '\n';
       }
     }
     return output;
@@ -275,22 +290,29 @@ namespace input {
 
     std::array<char, CURL_ERROR_SIZE> detail {};
     std::string body;
-    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> request(curl_easy_init(), curl_easy_cleanup);
-    const std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
-    if (!request || !multi) {
+    auto *handle = curl_easy_init();
+    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> request(handle, &curl_easy_cleanup);
+    const std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), &curl_multi_cleanup);
+    if (handle == nullptr || !multi) {
       error = "Could not allocate the firmware terms request";
       return {};
     }
 
-    auto *handle = request.get();
+    if (curl_easy_setopt(handle, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2) != CURLE_OK) {
+      error = "Could not require TLS 1.2 for the firmware terms request";
+      return {};
+    }
+
+    const curl_write_callback receive = [](auto data, auto, std::size_t count, auto context) noexcept {
+      return write_terms({data, count}, *static_cast<std::string *>(context));
+    };
     // XBDK supplies the default trust store. Verify the peer and hostname on every hop.
-    if (curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, detail.data()) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_URL, url) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_USERAGENT, "Sunshine-client") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2)) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, 10000L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, 30000L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(DOCUMENT_LIMIT)) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, write_terms) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body) != CURLE_OK) {
+    if (curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, detail.data()) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_URL, url) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_USERAGENT, "Sunshine-client") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https") != CURLE_OK || curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, 10000L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, 30000L) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(DOCUMENT_LIMIT)) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, receive) != CURLE_OK || curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body) != CURLE_OK) {
       error = "Could not configure the firmware terms request";
       return {};
     }
 
-    const auto result = perform_terms_request(multi.get(), handle, cancel, error);
-    if (result != CURLE_OK) {
+    if (const auto result = perform_terms_request(multi.get(), handle, cancel, error); result != CURLE_OK) {
       if (result == CURLE_UNSUPPORTED_PROTOCOL) {
         error = "Firmware terms require HTTPS";
       } else if (error.empty() && result != CURLE_ABORTED_BY_CALLBACK) {
@@ -298,8 +320,7 @@ namespace input {
       }
       return {};
     }
-    long status = 0;
-    if (curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK || status != 200 || body.empty()) {
+    if (long status = 0; curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK || status != 200 || body.empty()) {
       error = "The publisher did not return a complete firmware terms document";
       return {};
     }

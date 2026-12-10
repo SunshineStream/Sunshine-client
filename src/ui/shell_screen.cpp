@@ -4497,7 +4497,8 @@ namespace {
     const int rowHeight = std::max(36, TTF_GetFontLineSkip(bodyFont) + 16);
     const int lineGap = modal.compactBody ? 3 : 8;
     const int textHeight = measure_body_lines_height(smallFont, modal.lines, innerWidth, lineGap);
-    const int bodyHeight = modal.document ? height * 45 / 100 : textHeight + (textHeight > 0 ? lineGap : 0);
+    const int guidanceHeight = textHeight + (textHeight > 0 ? lineGap : 0);
+    const int bodyHeight = modal.document ? height * 45 / 100 : guidanceHeight;
     const int actionsHeight = ui::shell_action_rows_height(std::max(modal.minimumActionRows, static_cast<int>(modal.actions.size())), rowHeight);
     constexpr int titleGap = 10;
     constexpr int rowsInset = 4;

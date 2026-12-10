@@ -23,9 +23,6 @@ extern "C" {
 #include <xbox-wireless.h>
 }
 
-// libcurl's lwIP headers define a socket macro that conflicts with the controller shutdown function.
-#undef shutdown
-
 // local includes
 #include "src/input/shell_controller.h"
 #include "src/logging/logger.h"
@@ -243,10 +240,10 @@ namespace {
     bool attempted = false;  ///< The current dialog has requested its document.
     bool allowInstall = false;  ///< The pinned firmware is missing or outdated.
     bool agreed = false;  ///< This dialog's terms are explicitly accepted.
+    bool httpsReady = false;  ///< Title-thread state tracking trust and libcurl initialization.
   };
 
   FirmwareTerms firmwareTerms;  ///< One firmware terms viewer can be active at a time.
-  bool firmwareHttpsReady = false;  ///< Title-thread state tracking trust and libcurl initialization.
 
   /**
    * @brief Publish XBDK installer progress and allow it to stop at the next checkpoint.
@@ -395,7 +392,7 @@ namespace {
   bool show_firmware_terms(app::ClientState &state) {
     const auto &terms = firmwareTerms;
     app::ControllerDialog dialog {*terms.target == XBDK_FIRMWARE_RTL8761BU ? "Realtek firmware terms" : "Microsoft firmware terms", {}, {}, "firmware-terms-back"};
-    if (!firmwareHttpsReady) {
+    if (!terms.httpsReady) {
       dialog.lines.emplace_back("Could not initialize verified HTTPS. Check available space on E: and restart Sunshine.");
     } else if (!terms.attempted || terms.thread != nullptr) {
       dialog.lines.emplace_back("Loading the publisher's firmware terms...");
@@ -434,7 +431,7 @@ namespace {
     }
     if (!terms.attempted && terms.thread == nullptr) {
       terms.attempted = true;
-      if (firmwareHttpsReady && network::runtime_network_ready()) {
+      if (terms.httpsReady && network::runtime_network_ready()) {
         terms.downloadTarget = *terms.target;
         terms.cancel.store(false);
         terms.finished.store(false);
@@ -753,9 +750,8 @@ namespace {
     for (const auto &entry : bluetooth_devices()) {
       const auto &device = entry.device;
       const auto connection = xbox_bt_gamepads_connection_state(device.address);
-      const char *statusIcon = connection == XBOX_BT_CONNECTION_CONNECTED ? "icons\\circle-check.svg" :
-                               connection == XBOX_BT_CONNECTION_OFFLINE   ? "icons\\circle-x.svg" :
-                                                                            "icons\\loader-circle.svg";
+      const char *pendingIcon = connection == XBOX_BT_CONNECTION_OFFLINE ? "icons\\circle-x.svg" : "icons\\loader-circle.svg";
+      const char *statusIcon = connection == XBOX_BT_CONNECTION_CONNECTED ? "icons\\circle-check.svg" : pendingIcon;
       rows.push_back({device_action("bluetooth-device:", device), device_label(device), {}, true, "icons\\bluetooth.svg", statusIcon});
     }
     app::ControllerDialog dialog {"Devices", {}, {}, "xbox-close-devices"};
@@ -784,9 +780,8 @@ namespace {
   bool show_bluetooth_device(app::ClientState &state, const BluetoothEntry &entry) {
     const auto &device = entry.device;
     const auto connection = xbox_bt_gamepads_connection_state(device.address);
-    const char *status = connection == XBOX_BT_CONNECTION_CONNECTED ? "Bluetooth connected" :
-                         connection == XBOX_BT_CONNECTION_OFFLINE   ? "Bluetooth disconnected" :
-                                                                      "Connecting over Bluetooth...";
+    const char *pendingStatus = connection == XBOX_BT_CONNECTION_OFFLINE ? "Bluetooth disconnected" : "Connecting over Bluetooth...";
+    const char *status = connection == XBOX_BT_CONNECTION_CONNECTED ? "Bluetooth connected" : pendingStatus;
     app::ControllerDialog dialog {device_label(device), {status}, {}, "bluetooth-device-back", {}, 3};
     if (connection == XBOX_BT_CONNECTION_CONNECTED) {
       dialog.actions.push_back({device_action("bluetooth-controls:", device), "View button layout", {}, true, "icons\\gamepad-2.svg"});
@@ -826,8 +821,8 @@ namespace {
       dialog.lines.emplace_back("Put the controller in pairing mode, then start discovery.");
       dialog.actions.push_back({"bluetooth-scan", "Start discovery", {}, true, "icons\\bluetooth.svg"});
     } else {
-      dialog.lines.emplace_back(bluetooth == XBOX_BT_FAILED ? xbox_bt_gamepads_error() : bluetooth == XBOX_BT_NO_ADAPTER ? "Connect a compatible Bluetooth adapter." :
-                                                                                                                           "Waiting for the Bluetooth adapter...");
+      const char *waiting = bluetooth == XBOX_BT_NO_ADAPTER ? "Connect a compatible Bluetooth adapter." : "Waiting for the Bluetooth adapter...";
+      dialog.lines.emplace_back(bluetooth == XBOX_BT_FAILED ? xbox_bt_gamepads_error() : waiting);
     }
     return app::show_controller_dialog(state, std::move(dialog));
   }
@@ -874,11 +869,26 @@ namespace {
   void show_bluetooth_adapter(app::ClientState &state) {
     const auto status = xbox_bt_gamepads_status();
     const bool tracing = xbox_bt_gamepads_trace_enabled();
-    app::show_controller_dialog(state, {"Bluetooth adapter", {status == XBOX_BT_FAILED ? xbox_bt_gamepads_error() : status == XBOX_BT_NO_ADAPTER ? "No adapter connected." :
-                                                                                                                                                   "Adapter connected.",
-                                                              "Reconnect logs are saved to E:\\xbdk\\bluetooth\\reconnect.log."},
-                                        {{"bluetooth-trace", tracing ? "Stop reconnect logging" : "Start reconnect logging", {}, true}},
-                                        "xbox-devices"});
+    const char *connection = status == XBOX_BT_NO_ADAPTER ? "No adapter connected." : "Adapter connected.";
+    app::show_controller_dialog(state, {"Bluetooth adapter", {status == XBOX_BT_FAILED ? xbox_bt_gamepads_error() : connection, "Reconnect logs are saved to E:\\xbdk\\bluetooth\\reconnect.log."}, {{"bluetooth-trace", tracing ? "Stop reconnect logging" : "Start reconnect logging", {}, true}}, "xbox-devices"});
+  }
+
+  /**
+   * @brief Start a Bluetooth connection and track its completion under the USB lock.
+   * @param state Receives connection feedback.
+   * @param device Controller found in the current radio list.
+   * @param pairing True when the request is for a new pairing.
+   */
+  void start_bluetooth_connection(app::ClientState &state, const XboxBluetoothDevice &device, bool pairing) {
+    auto &pending = controller_management().pendingBluetooth;
+    if (pending || !(pairing ? xbox_bt_gamepads_pair(device.address) : xbox_bt_gamepads_reconnect(device.address))) {
+      app::show_notification(state, app::NotificationKind::error, "Bluetooth connection unavailable", "Check that the controller is in range and try again.");
+      return;
+    }
+    pending = BluetoothConnection {device, SDL_GetTicks() + 45000, pairing};
+    if (!pairing) {
+      app::show_notification(state, app::NotificationKind::information, "Reconnecting Bluetooth controller", device_name(device), 3500);
+    }
   }
 
   /**
@@ -907,19 +917,88 @@ namespace {
         return true;
       }
       if (action == device_action(pairing ? "bluetooth-pair:" : "bluetooth-reconnect:", device)) {
-        const bool started = !management.pendingBluetooth && (pairing ? xbox_bt_gamepads_pair(device.address) : xbox_bt_gamepads_reconnect(device.address));
-        if (started) {
-          management.pendingBluetooth = BluetoothConnection {device, SDL_GetTicks() + 45000, pairing};
-          if (!pairing) {
-            app::show_notification(state, app::NotificationKind::information, "Reconnecting Bluetooth controller", device_name(device), 3500);
-          }
-        } else {
-          app::show_notification(state, app::NotificationKind::error, "Bluetooth connection unavailable", "Check that the controller is in range and try again.");
-        }
+        start_bluetooth_connection(state, device, pairing);
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * @brief Finish a pending pairing or reconnect under the USB lock when the radio reports a result.
+   * @param state Receives connection notifications and modal changes.
+   * @param viewingPairing Whether the pairing dialog is open.
+   * @return True if successful pairing closed the dialog.
+   */
+  bool refresh_bluetooth_connection(app::ClientState &state, bool viewingPairing) {
+    auto &pendingBluetooth = controller_management().pendingBluetooth;
+    if (!pendingBluetooth) {
+      return false;
+    }
+    const auto &pending = *pendingBluetooth;
+    const auto connection = xbox_bt_gamepads_connection_state(pending.device.address);
+    if (connection == XBOX_BT_CONNECTION_CONNECTED) {
+      const bool saved = !pending.pairing || xbox_bt_gamepads_bonds_persistent();
+      const bool closePairing = pending.pairing && saved && viewingPairing;
+      if (closePairing) {
+        // The shell shows notifications after the modal releases focus.
+        app::close_controller_dialog(state);
+      }
+      const char *connectedTitle = pending.pairing ? "Bluetooth controller paired" : "Bluetooth controller connected";
+      app::show_notification(state, saved ? app::NotificationKind::success : app::NotificationKind::error, saved ? connectedTitle : "Bluetooth pairing could not be saved", saved ? device_name(pending.device) : "Controller connected. XBDK could not save the bond to E:.", saved ? 5000 : 0);
+      pendingBluetooth.reset();
+      return closePairing;
+    }
+    if (connection == XBOX_BT_CONNECTION_OFFLINE || SDL_GetTicks() >= pending.deadline) {
+      const char *error = xbox_bt_gamepads_error();
+      app::show_notification(state, app::NotificationKind::error, "Bluetooth connection failed", error[0] != '\0' ? error : "Put the controller in pairing mode or wake it and try again.");
+      pendingBluetooth.reset();
+    }
+    return false;
+  }
+
+  /**
+   * @brief Route adapter actions while holding the XBDK USB lock.
+   * @param state Receives dialogs and notifications.
+   * @param action Selected adapter or Bluetooth device action.
+   */
+  void activate_adapter_action(app::ClientState &state, std::string_view action) {
+    const UsbLock lock;
+    if (action == "wireless-status") {
+      app::show_controller_dialog(state, {"Xbox Wireless Adapter", {xbox_wireless_message(), "Press the pairing button on the adapter, then the pairing button on the controller."}, {}, "xbox-devices"});
+      return;
+    }
+    if (action == "bluetooth-adapter") {
+      show_bluetooth_adapter(state);
+      return;
+    }
+    if (action == "bluetooth-trace") {
+      const bool enable = !xbox_bt_gamepads_trace_enabled();
+      if (xbox_bt_gamepads_set_trace(enable)) {
+        app::show_notification(state, app::NotificationKind::information, enable ? "Bluetooth logging enabled" : "Bluetooth logging stopped", "Connection diagnostics are saved to E:\\xbdk\\bluetooth\\reconnect.log.", 5000);
+      } else {
+        app::show_notification(state, app::NotificationKind::error, "Could not change Bluetooth logging", "Check that the Xbox can write to E:.");
+      }
+      show_bluetooth_adapter(state);
+      return;
+    }
+    if (action == "bluetooth-scan" || action == "bluetooth-discovery") {
+      if (xbox_bt_gamepads_status() == XBOX_BT_READY && !controller_management().pendingBluetooth && !xbox_bt_gamepads_scan()) {
+        app::show_notification(state, app::NotificationKind::error, "Bluetooth discovery unavailable", "Check the Bluetooth adapter and try again.");
+      }
+      show_pairing(state);
+      return;
+    }
+    if (action == "bluetooth-keep") {
+      controller_management().forgetAction.clear();
+      if (!open_bluetooth_device(state, controller_management().selectedBluetooth).has_value()) {
+        app::close_controller_dialog(state);
+      }
+      return;
+    }
+    if (action.substr(0, 17) == "bluetooth-device:" ? !open_bluetooth_device(state, action).has_value() : !activate_bluetooth_device(state, action)) {
+      app::show_notification(state, app::NotificationKind::error, "Bluetooth controller unavailable", "Refresh the controller list and try again.");
+    }
   }
 }  // namespace
 
@@ -975,7 +1054,7 @@ namespace input::xbox_controllers {
       logging::warn("drivers", std::string("Could not initialize libcurl: ") + curl_easy_strerror(result));
       return;
     }
-    firmwareHttpsReady = true;
+    firmwareTerms.httpsReady = true;
   }
 
   bool refresh(app::ClientState &state, std::vector<ui::MenuItem> *options) {
@@ -992,29 +1071,7 @@ namespace input::xbox_controllers {
     const bool realtek = (bluetooth == XBOX_BT_READY || bluetooth == XBOX_BT_FAILED || bluetooth == XBOX_BT_DISCOVERING) &&
                          xbox_bt_gamepads_uses_rtl8761bu() && !xbox_bt_gamepads_rtl8761bu_firmware_active();
     notify_adapter_status(state, bluetooth, wireless, realtek);
-    auto &pendingBluetooth = controller_management().pendingBluetooth;
-    bool pairingClosed = false;
-    if (pendingBluetooth) {
-      const auto &pending = *pendingBluetooth;
-      const auto connection = xbox_bt_gamepads_connection_state(pending.device.address);
-      if (connection == XBOX_BT_CONNECTION_CONNECTED) {
-        const bool saved = !pending.pairing || xbox_bt_gamepads_bonds_persistent();
-        if (pending.pairing && saved && viewingPairing) {
-          // The shell shows notifications after the modal releases focus.
-          app::close_controller_dialog(state);
-          pairingClosed = true;
-        }
-        app::show_notification(state, saved ? app::NotificationKind::success : app::NotificationKind::error, !saved ? "Bluetooth pairing could not be saved" : pending.pairing ? "Bluetooth controller paired" :
-                                                                                                                                                                                 "Bluetooth controller connected",
-                               saved ? device_name(pending.device) : "Controller connected. XBDK could not save the bond to E:.",
-                               saved ? 5000 : 0);
-        pendingBluetooth.reset();
-      } else if (connection == XBOX_BT_CONNECTION_OFFLINE || SDL_GetTicks() >= pending.deadline) {
-        const char *error = xbox_bt_gamepads_error();
-        app::show_notification(state, app::NotificationKind::error, "Bluetooth connection failed", error[0] != '\0' ? error : "Put the controller in pairing mode or wake it and try again.");
-        pendingBluetooth.reset();
-      }
-    }
+    const bool pairingClosed = refresh_bluetooth_connection(state, viewingPairing);
     if (options != nullptr) {
       options->push_back({"xbox-devices", "Devices", "View connected controllers, pair new devices and manage saved Bluetooth pairings.", true});
       options->push_back({"xbox-drivers", "Drivers", "View and install XBDK firmware for supported adapters.", true});
@@ -1028,7 +1085,7 @@ namespace input::xbox_controllers {
     } else if (viewingPairing && !pairingClosed) {
       deviceChanged = show_pairing(state);
     } else if (backAction == "bluetooth-device-back") {
-      if (const auto updated = open_bluetooth_device(state, controller_management().selectedBluetooth)) {
+      if (const auto updated = open_bluetooth_device(state, controller_management().selectedBluetooth); updated.has_value()) {
         deviceChanged = *updated;
       } else {
         deviceChanged = app::show_controller_dialog(state, {state.controllerDialog.title, {"Bluetooth disconnected", "The adapter or connection is unavailable."}, {}, "xbox-devices", {}, 3});
@@ -1047,7 +1104,7 @@ namespace input::xbox_controllers {
     }
     if (action == "bluetooth-controls-back") {
       const UsbLock lock;
-      if (!open_bluetooth_device(state, controller_management().selectedBluetooth)) {
+      if (!open_bluetooth_device(state, controller_management().selectedBluetooth).has_value()) {
         app::close_controller_dialog(state);
       }
       return;
@@ -1077,45 +1134,10 @@ namespace input::xbox_controllers {
       show_devices(state, std::move(rows));
       return;
     }
-    const UsbLock lock;
-    if (action == "wireless-status") {
-      app::show_controller_dialog(state, {"Xbox Wireless Adapter", {xbox_wireless_message(), "Press the pairing button on the adapter, then the pairing button on the controller."}, {}, "xbox-devices"});
-      return;
-    }
-    if (action == "bluetooth-adapter") {
-      show_bluetooth_adapter(state);
-      return;
-    }
-    if (action == "bluetooth-trace") {
-      const bool enable = !xbox_bt_gamepads_trace_enabled();
-      if (xbox_bt_gamepads_set_trace(enable)) {
-        app::show_notification(state, app::NotificationKind::information, enable ? "Bluetooth logging enabled" : "Bluetooth logging stopped", "Connection diagnostics are saved to E:\\xbdk\\bluetooth\\reconnect.log.", 5000);
-      } else {
-        app::show_notification(state, app::NotificationKind::error, "Could not change Bluetooth logging", "Check that the Xbox can write to E:.");
-      }
-      show_bluetooth_adapter(state);
-      return;
-    }
-    if (action == "bluetooth-scan" || action == "bluetooth-discovery") {
-      if (xbox_bt_gamepads_status() == XBOX_BT_READY && !controller_management().pendingBluetooth && !xbox_bt_gamepads_scan()) {
-        app::show_notification(state, app::NotificationKind::error, "Bluetooth discovery unavailable", "Check the Bluetooth adapter and try again.");
-      }
-      show_pairing(state);
-      return;
-    }
-    if (action == "bluetooth-keep") {
-      controller_management().forgetAction.clear();
-      if (!open_bluetooth_device(state, controller_management().selectedBluetooth)) {
-        app::close_controller_dialog(state);
-      }
-      return;
-    }
-    if (action.substr(0, 17) == "bluetooth-device:" ? !open_bluetooth_device(state, action).has_value() : !activate_bluetooth_device(state, action)) {
-      app::show_notification(state, app::NotificationKind::error, "Bluetooth controller unavailable", "Refresh the controller list and try again.");
-    }
+    activate_adapter_action(state, action);
   }
 
-  void shutdown() {
+  void shutdown_services() {
     if (firmwareTerms.thread != nullptr) {
       firmwareTerms.cancel.store(true);
       SDL_WaitThread(std::exchange(firmwareTerms.thread, nullptr), nullptr);
@@ -1124,9 +1146,9 @@ namespace input::xbox_controllers {
       firmware.cancel.store(true);
       SDL_WaitThread(std::exchange(firmware.thread, nullptr), nullptr);
     }
-    if (firmwareHttpsReady) {
+    if (firmwareTerms.httpsReady) {
       curl_global_cleanup();
-      firmwareHttpsReady = false;
+      firmwareTerms.httpsReady = false;
     }
     for (auto &slot : wireless_gamepads().slots) {
       retire(slot);

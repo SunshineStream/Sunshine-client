@@ -50,5 +50,5 @@ namespace input::xbox_controllers {
   /**
    * @brief Join firmware workers, release libcurl, retire SDL gamepads, and stop wireless connections.
    */
-  void shutdown();
+  void shutdown_services();
 }  // namespace input::xbox_controllers

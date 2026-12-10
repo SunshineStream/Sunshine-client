@@ -1939,6 +1939,53 @@ namespace {
   }
 
   /**
+   * @brief Dismiss the stream summary on its input device's confirmation command.
+   * @param state Current stream summary and input device.
+   * @param command Abstract controller or keyboard input.
+   * @param update Receives confirmation and modal closure.
+   */
+  void handle_stream_summary_command(app::ClientState &state, input::UiCommand command, app::AppUpdate *update) {
+    const auto confirm = state.shell.inputDevice == input::UiInputDevice::keyboard ? input::UiCommand::confirm : input::UiCommand::activate;
+    if (command != confirm) {
+      return;
+    }
+    close_modal_and_mark_closed(state, update);
+    if (update != nullptr) {
+      update->navigation.activatedItemId = "confirm-stream-summary";
+    }
+  }
+
+  /**
+   * @brief Apply normal or fast scrolling to an open controller document.
+   * @param state The active modal and its document offset.
+   * @param command Abstract controller or keyboard input.
+   * @return True if a document scroll command was handled.
+   */
+  bool scroll_controller_document(app::ClientState &state, input::UiCommand command) {
+    if (state.modal.id != app::ModalId::controller || !state.controllerDialog.document) {
+      return false;
+    }
+    switch (command) {
+      case input::UiCommand::previous_page:
+      case input::UiCommand::fast_previous_page:
+        {
+          const std::size_t step = command == input::UiCommand::previous_page ? 1 : 4;
+          state.modal.documentOffset -= std::min(state.modal.documentOffset, step);
+          return true;
+        }
+      case input::UiCommand::next_page:
+      case input::UiCommand::fast_next_page:
+        {
+          const std::size_t step = command == input::UiCommand::next_page ? 1 : 4;
+          state.modal.documentOffset = std::min(state.modal.documentMaxOffset, state.modal.documentOffset + step);
+          return true;
+        }
+      default:
+        return false;
+    }
+  }
+
+  /**
    * @brief Route local dialog input before allowing the underlying screen to navigate.
    * @param state Current dialog and shell state.
    * @param command Abstract controller or keyboard input.
@@ -1951,12 +1998,7 @@ namespace {
     }
 
     if (state.modal.id == app::ModalId::stream_summary) {
-      if (const auto confirm = state.shell.inputDevice == input::UiInputDevice::keyboard ? input::UiCommand::confirm : input::UiCommand::activate; command == confirm) {
-        close_modal_and_mark_closed(state, update);
-        if (update != nullptr) {
-          update->navigation.activatedItemId = "confirm-stream-summary";
-        }
-      }
+      handle_stream_summary_command(state, command, update);
       return true;
     }
 
@@ -1974,15 +2016,7 @@ namespace {
       return true;
     }
 
-    if (handle_screenshot_viewer_command(state, command)) {
-      return true;
-    }
-
-    if (handle_directory_picker_command(state, command, update)) {
-      return true;
-    }
-
-    if (handle_log_viewer_modal_command(state, command, update)) {
+    if (handle_screenshot_viewer_command(state, command) || handle_directory_picker_command(state, command, update) || handle_log_viewer_modal_command(state, command, update)) {
       return true;
     }
 
@@ -1991,17 +2025,8 @@ namespace {
       return true;
     }
 
-    if (state.modal.id == app::ModalId::controller && state.controllerDialog.document) {
-      if (command == input::UiCommand::previous_page || command == input::UiCommand::fast_previous_page) {
-        const std::size_t step = command == input::UiCommand::previous_page ? 1 : 4;
-        state.modal.documentOffset -= std::min(state.modal.documentOffset, step);
-        return true;
-      }
-      if (command == input::UiCommand::next_page || command == input::UiCommand::fast_next_page) {
-        const std::size_t step = command == input::UiCommand::next_page ? 1 : 4;
-        state.modal.documentOffset = std::min(state.modal.documentMaxOffset, state.modal.documentOffset + step);
-        return true;
-      }
+    if (scroll_controller_document(state, command)) {
+      return true;
     }
 
     if (command == input::UiCommand::move_up || command == input::UiCommand::move_left) {

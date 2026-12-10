@@ -71,7 +71,7 @@ TEST(FirmwareTermsTest, RejectsMissingOrIncompleteDocuments) {
  */
 TEST(FirmwareTermsTest, RejectsUnencryptedTerms) {
   ASSERT_EQ(curl_global_init(CURL_GLOBAL_DEFAULT), CURLE_OK);
-  const std::atomic<bool> cancel {false};
+  const std::atomic cancel {false};
   std::string error;
   const auto body = input::fetch_firmware_terms("http://127.0.0.1:1/terms", cancel, error);
   curl_global_cleanup();
@@ -84,7 +84,7 @@ TEST(FirmwareTermsTest, RejectsUnencryptedTerms) {
  * @brief Exit a pre-cancelled request before accessing libcurl or the network.
  */
 TEST(FirmwareTermsTest, CancelsBeforeOpeningATransfer) {
-  const std::atomic<bool> cancel {true};
+  const std::atomic cancel {true};
   std::string error;
   EXPECT_TRUE(input::fetch_firmware_terms("https://example.com/terms", cancel, error).empty());
   EXPECT_TRUE(error.empty());

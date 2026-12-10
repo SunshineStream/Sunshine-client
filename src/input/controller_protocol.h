@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include <cstddef>
 #include <cstdint>
 
 // lib includes
@@ -114,8 +115,8 @@ namespace input {
     }
 
     const auto type = realFamily == ControllerFamily::unknown ? mappedType : realType;
-    const auto family = static_cast<std::uint8_t>(controller_family(type));
-    const auto model = static_cast<std::uint8_t>(controller_model(type, vendor, product, switch2Pro));
-    return static_cast<std::uint8_t>(family | (model << 4));
+    const auto family = static_cast<std::byte>(controller_family(type));
+    const auto model = static_cast<std::byte>(controller_model(type, vendor, product, switch2Pro));
+    return std::to_integer<std::uint8_t>(family | (model << 4));
   }
 }  // namespace input

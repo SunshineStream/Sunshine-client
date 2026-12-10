@@ -686,6 +686,38 @@ namespace {
   }
 
   /**
+   * @brief Build the controller dialog's actions, button legends, document and footer hints.
+   * @param state Current reducer-owned controller dialog.
+   * @param view Receives render-ready dialog content.
+   */
+  void fill_controller_modal_view(const app::ClientState &state, ui::ShellModalView &view) {
+    const auto &dialog = state.controllerDialog;
+    view.title = dialog.title;
+    view.lines = dialog.lines;
+    view.document = dialog.document;
+    view.documentOffset = state.modal.documentOffset;
+    view.minimumActionRows = dialog.minimumActionRows;
+    for (const auto &button : dialog.extraButtons) {
+      view.controllerButtons.push_back({button.iconAssetPath, button.label, button.iconAssetPath, {}, false});
+    }
+    for (std::size_t index = 0; index < dialog.actions.size(); ++index) {
+      const auto &action = dialog.actions[index];
+      view.actions.push_back({action.id, action.label, action.enabled, index == state.modal.selectedActionIndex, action.checked.value_or(false), action.iconAssetPath, action.checked.has_value(), action.statusIconAssetPath});
+    }
+    if (dialog.backAction.empty()) {
+      return;
+    }
+    if (!view.actions.empty()) {
+      view.footerActions.push_back({"select", "Select", "icons\\gamepads\\south.svg", {}, true});
+    }
+    if (view.document) {
+      view.footerActions.push_back({"scroll", "Scroll", "icons\\gamepads\\lb.svg", "icons\\gamepads\\rb.svg", false});
+      view.footerActions.push_back({"fast-scroll", "Fast scroll", "icons\\gamepads\\lt.svg", "icons\\gamepads\\rt.svg", false});
+    }
+    view.footerActions.push_back({"back", dialog.backLabel.empty() ? "Back" : dialog.backLabel, "icons\\gamepads\\east.svg", {}, false});
+  }
+
+  /**
    * @brief Build the active dialog, including connection-test status icons and diagnostics.
    *
    * @param state Current reducer-owned modal state.
@@ -732,29 +764,7 @@ namespace {
         fill_confirmation_modal_view(state, viewModel);
         return;
       case app::ModalId::controller:
-        viewModel->modal.title = state.controllerDialog.title;
-        viewModel->modal.lines = state.controllerDialog.lines;
-        viewModel->modal.document = state.controllerDialog.document;
-        viewModel->modal.documentOffset = state.modal.documentOffset;
-        viewModel->modal.minimumActionRows = state.controllerDialog.minimumActionRows;
-        for (const auto &button : state.controllerDialog.extraButtons) {
-          viewModel->modal.controllerButtons.push_back({button.iconAssetPath, button.label, button.iconAssetPath, {}, false});
-        }
-        for (std::size_t index = 0; index < state.controllerDialog.actions.size(); ++index) {
-          const auto &action = state.controllerDialog.actions[index];
-          viewModel->modal.actions.push_back({action.id, action.label, action.enabled, index == state.modal.selectedActionIndex, action.checked.value_or(false), action.iconAssetPath, action.checked.has_value(), action.statusIconAssetPath});
-        }
-        if (!state.controllerDialog.backAction.empty()) {
-          if (!viewModel->modal.actions.empty()) {
-            viewModel->modal.footerActions.push_back({"select", "Select", "icons\\gamepads\\south.svg", {}, true});
-          }
-          if (viewModel->modal.document) {
-            viewModel->modal.footerActions.push_back({"scroll", "Scroll", "icons\\gamepads\\lb.svg", "icons\\gamepads\\rb.svg", false});
-            viewModel->modal.footerActions.push_back({"fast-scroll", "Fast scroll", "icons\\gamepads\\lt.svg", "icons\\gamepads\\rt.svg", false});
-          }
-          const auto &label = state.controllerDialog.backLabel;
-          viewModel->modal.footerActions.push_back({"back", label.empty() ? "Back" : label, "icons\\gamepads\\east.svg", {}, false});
-        }
+        fill_controller_modal_view(state, viewModel->modal);
         return;
       case app::ModalId::directory_picker:
         fill_directory_picker_view(state, viewModel);

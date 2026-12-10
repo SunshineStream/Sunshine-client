@@ -367,7 +367,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   if (window == nullptr) {
     const int exitCode = report_startup_failure("sdl", std::string("SDL_CreateWindow failed: ") + SDL_GetError());
 #ifdef NXDK
-    input::xbox_controllers::shutdown();
+    input::xbox_controllers::shutdown_services();
 #endif
     SDL_Quit();
     return exitCode;
@@ -427,7 +427,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   }
 
 #ifdef NXDK
-  input::xbox_controllers::shutdown();
+  input::xbox_controllers::shutdown_services();
 #endif
   SDL_DestroyWindow(window);
   SDL_Quit();
