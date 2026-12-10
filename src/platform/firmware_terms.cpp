@@ -25,9 +25,6 @@ namespace {
 #ifdef NXDK
   constexpr std::size_t DOCUMENT_LIMIT = 512 * 1024;  ///< Maximum firmware terms body size in bytes.
 
-  using CurlRequest = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;  ///< Owns a configured libcurl request.
-  using CurlSession = std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)>;  ///< Owns the cancellable libcurl session.
-
   /**
    * @brief Append received bytes to the request's response buffer without exceeding its size limit.
    */
@@ -45,38 +42,44 @@ namespace {
   };
 
   /**
-   * @brief Run one HTTPS transfer and check for cancellation even while the socket is idle.
-   * @param session Multi handle owned by the caller.
-   * @param request Configured easy handle.
-   * @param cancel Cancellation flag checked between polls.
-   * @param error Receives multi-handle errors.
-   * @return The transfer result reported by libcurl.
+   * @brief Own the libcurl handles for one cancellable terms transfer.
    */
-  CURLcode perform_terms_request(const CurlSession &session, const CurlRequest &request, const std::atomic<bool> &cancel, std::string &error) {
-    auto *multi = session.get();
-    auto status = curl_multi_add_handle(multi, request.get());
-    if (status != CURLM_OK) {
-      error = curl_multi_strerror(status);
-      return CURLE_FAILED_INIT;
-    }
-    while (status == CURLM_OK && !cancel.load()) {
-      int running = 0;
-      status = curl_multi_perform(multi, &running);
-      if (status != CURLM_OK || running == 0) {
-        break;
+  struct TermsTransfer {
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> request;  ///< The configured easy handle.
+    std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> session;  ///< Polls the transfer and releases before the easy handle.
+
+    /**
+     * @brief Run the configured HTTPS transfer, checking for cancellation even while the socket is idle.
+     * @param cancel Cancellation flag checked between polls.
+     * @param error Receives multi-handle errors.
+     * @return The transfer result reported by libcurl.
+     */
+    CURLcode perform(const std::atomic<bool> &cancel, std::string &error) const {
+      auto *multi = session.get();
+      auto status = curl_multi_add_handle(multi, request.get());
+      if (status != CURLM_OK) {
+        error = curl_multi_strerror(status);
+        return CURLE_FAILED_INIT;
       }
-      status = curl_multi_poll(multi, nullptr, 0, 100, nullptr);
+      while (status == CURLM_OK && !cancel.load()) {
+        int running = 0;
+        status = curl_multi_perform(multi, &running);
+        if (status != CURLM_OK || running == 0) {
+          break;
+        }
+        status = curl_multi_poll(multi, nullptr, 0, 100, nullptr);
+      }
+      int remaining = 0;
+      const auto *message = curl_multi_info_read(multi, &remaining);
+      const auto result = message && message->msg == CURLMSG_DONE ? message->data.result : CURLE_FAILED_INIT;
+      curl_multi_remove_handle(multi, request.get());
+      if (status != CURLM_OK) {
+        error = curl_multi_strerror(status);
+        return CURLE_FAILED_INIT;
+      }
+      return cancel.load() ? CURLE_ABORTED_BY_CALLBACK : result;
     }
-    int remaining = 0;
-    const auto *message = curl_multi_info_read(multi, &remaining);
-    const auto result = message && message->msg == CURLMSG_DONE ? message->data.result : CURLE_FAILED_INIT;
-    curl_multi_remove_handle(multi, request.get());
-    if (status != CURLM_OK) {
-      error = curl_multi_strerror(status);
-      return CURLE_FAILED_INIT;
-    }
-    return cancel.load() ? CURLE_ABORTED_BY_CALLBACK : result;
-  }
+  };
 #endif
 
   /**
@@ -292,9 +295,11 @@ namespace input {
     std::array<char, CURL_ERROR_SIZE> detail {};
     std::string body;
     auto *handle = curl_easy_init();
-    const CurlRequest request(handle, &curl_easy_cleanup);
-    const CurlSession session(curl_multi_init(), &curl_multi_cleanup);
-    if (handle == nullptr || !session) {
+    const TermsTransfer transfer {
+      {handle, &curl_easy_cleanup},
+      {curl_multi_init(), &curl_multi_cleanup},
+    };
+    if (handle == nullptr || !transfer.session) {
       error = "Could not allocate the firmware terms request";
       return {};
     }
@@ -310,7 +315,7 @@ namespace input {
       return {};
     }
 
-    if (const auto result = perform_terms_request(session, request, cancel, error); result != CURLE_OK) {
+    if (const auto result = transfer.perform(cancel, error); result != CURLE_OK) {
       if (result == CURLE_UNSUPPORTED_PROTOCOL) {
         error = "Firmware terms require HTTPS";
       } else if (error.empty() && result != CURLE_ABORTED_BY_CALLBACK) {
