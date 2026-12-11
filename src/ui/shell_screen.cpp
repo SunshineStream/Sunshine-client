@@ -219,8 +219,6 @@ namespace {
     return normalize_asset_surface(surface);
   }
 
-  SDL_Texture *load_texture_from_asset(SDL_Renderer *renderer, const char *relativePath, int maxWidth, int maxHeight);
-
   /**
    * @brief Upload a texture with the filter appropriate for its artwork.
    * @param renderer Active shell renderer.
@@ -654,20 +652,16 @@ namespace {
    *
    * @param renderer SDL renderer that will own the texture.
    * @param relativePath Asset path relative to `DATA_PATH/assets`.
-   * @param maxWidth Optional maximum raster width used for SVG assets.
-   * @param maxHeight Optional maximum raster height used for SVG assets.
+   * @param raster Optional output and vector sample sizes for SVG assets.
    * @return Loaded texture, or null when the asset could not be prepared.
    */
-  SDL_Texture *load_texture_from_asset(SDL_Renderer *renderer, const char *relativePath, int maxWidth = 0, int maxHeight = 0) {
+  SDL_Texture *load_texture_from_asset(SDL_Renderer *renderer, const char *relativePath, const ui::SvgRasterLayout &raster) {
     if (renderer == nullptr || relativePath == nullptr) {
       return nullptr;
     }
 
-    SDL_Surface *surface = (maxWidth > 0 && maxHeight > 0 && asset_path_uses_svg(relativePath)) ? ui::load_svg_surface(build_asset_path(relativePath), maxWidth, maxHeight) : nullptr;
-    if (surface == nullptr) {
-      const std::string assetPath = build_asset_path(relativePath);
-      surface = IMG_Load(assetPath.c_str());
-    }
+    const std::string assetPath = build_asset_path(relativePath);
+    SDL_Surface *surface = raster.width > 0 ? ui::load_svg_surface(assetPath, raster) : IMG_Load(assetPath.c_str());
     if (surface == nullptr) {
       return nullptr;
     }
@@ -682,12 +676,15 @@ namespace {
     return texture;
   }
 
-  SDL_Texture *load_cached_asset_texture(SDL_Renderer *renderer, AssetTextureCache *cache, const std::string &relativePath, int maxWidth = 0, int maxHeight = 0) {
+  SDL_Texture *load_cached_asset_texture(SDL_Renderer *renderer, AssetTextureCache *cache, const std::string &relativePath, const ui::SvgRasterLayout &raster = {}) {
     if (renderer == nullptr || cache == nullptr || relativePath.empty()) {
       return nullptr;
     }
 
-    const std::string cacheKey = build_asset_texture_cache_key(relativePath, maxWidth, maxHeight);
+    auto cacheKey = build_asset_texture_cache_key(relativePath, raster.width, raster.height);
+    if (raster.width != raster.sampleWidth || raster.height != raster.sampleHeight) {
+      cacheKey = build_asset_texture_cache_key(cacheKey, raster.sampleWidth, raster.sampleHeight);
+    }
 
     if (const auto existingTexture = cache->textures.find(cacheKey); existingTexture != cache->textures.end()) {
       return existingTexture->second;
@@ -696,7 +693,7 @@ namespace {
       return nullptr;
     }
 
-    SDL_Texture *texture = load_texture_from_asset(renderer, relativePath.c_str(), maxWidth, maxHeight);
+    SDL_Texture *texture = load_texture_from_asset(renderer, relativePath.c_str(), raster);
     if (texture == nullptr) {
       cache->failedKeys[cacheKey] = true;
       return nullptr;
@@ -1246,9 +1243,10 @@ namespace {
    * @param renderer Active shell renderer.
    * @param texture Loaded image texture.
    * @param rect Available logical bounds before encoder correction.
+   * @param raster Output bounds used to preserve the original aspect of a corrected SVG texture.
    * @return True when the fitted image was copied successfully.
    */
-  bool render_texture_fit(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect &rect) {
+  bool render_texture_fit(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_Rect &rect, const ui::SvgRasterLayout &raster = {}) {
     if (renderer == nullptr || texture == nullptr || rect.w <= 0 || rect.h <= 0) {
       return false;
     }
@@ -1259,7 +1257,11 @@ namespace {
       return false;
     }
 
-    const SDL_Rect destination = sdl_rect(ui::fit_screenshot({static_cast<int>(width), static_cast<int>(height)}, {rect.x, rect.y, rect.w, rect.h}));
+    if (raster.width > 0) {
+      width = width * static_cast<float>(rect.w) / static_cast<float>(raster.width);
+      height = height * static_cast<float>(rect.h) / static_cast<float>(raster.height);
+    }
+    const SDL_Rect destination = sdl_rect(ui::fit_screenshot({std::max(1, static_cast<int>(std::lround(width))), std::max(1, static_cast<int>(std::lround(height)))}, {rect.x, rect.y, rect.w, rect.h}));
 
     return ui::render_texture(renderer, texture, nullptr, &destination);
   }
@@ -1300,7 +1302,11 @@ namespace {
    * @return True when the rotated or stationary icon rendered successfully.
    */
   bool render_asset_icon(SDL_Renderer *renderer, AssetTextureCache *cache, const std::string &relativePath, const SDL_Rect &rect, double angle = 0.0) {
-    SDL_Texture *texture = load_cached_asset_texture(renderer, cache, relativePath, rect.w, rect.h);
+    float scaleX = 1.0f;
+    float scaleY = 1.0f;
+    SDL_GetRenderScale(renderer, &scaleX, &scaleY);
+    const auto raster = asset_path_uses_svg(relativePath.c_str()) ? ui::svg_raster_layout(rect.w, rect.h, scaleX, scaleY) : ui::SvgRasterLayout {};
+    SDL_Texture *texture = load_cached_asset_texture(renderer, cache, relativePath, raster);
     if (texture == nullptr) {
       return false;
     }
@@ -1310,7 +1316,7 @@ namespace {
       return true;
     }
 
-    return render_texture_fit(renderer, texture, rect);
+    return render_texture_fit(renderer, texture, rect, raster);
   }
 
   /**
