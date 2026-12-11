@@ -1,0 +1,31 @@
+Expose the IOKit HID registry ID in the same format as SDL's macOS HIDAPI backend.
+This lets Sunshine look up the original product string even when SDL supplies a
+known model name.
+
+diff --git a/src/joystick/darwin/SDL_iokitjoystick.c b/src/joystick/darwin/SDL_iokitjoystick.c
+--- a/src/joystick/darwin/SDL_iokitjoystick.c
++++ b/src/joystick/darwin/SDL_iokitjoystick.c
+@@ -616,4 +616,8 @@
+     // We have to do some storage of the io_service_t for SDL_OpenHapticFromJoystick
+     ioservice = IOHIDDeviceGetService(ioHIDDeviceObject);
++    uint64_t entry_id;
++    if (ioservice && IORegistryEntryGetRegistryEntryID(ioservice, &entry_id) == KERN_SUCCESS) {
++        SDL_snprintf(device->path, sizeof(device->path), "DevSrvsID:%llu", (unsigned long long)entry_id);
++    }
+     if ((ioservice) && (FFIsForceFeedback(ioservice) == FF_OK)) {
+         device->ffservice = ioservice;
+@@ -778,4 +782,5 @@
+ static const char *DARWIN_JoystickGetDevicePath(int device_index)
+ {
+-    return NULL;
++    recDevice *device = GetDeviceForIndex(device_index);
++    return device && device->path[0] ? device->path : NULL;
+ }
+diff --git a/src/joystick/darwin/SDL_iokitjoystick_c.h b/src/joystick/darwin/SDL_iokitjoystick_c.h
+--- a/src/joystick/darwin/SDL_iokitjoystick_c.h
++++ b/src/joystick/darwin/SDL_iokitjoystick_c.h
+@@ -55,3 +55,4 @@
+     char product[256];  // name of product
++    char path[32];      // registry entry identifier
+     uint32_t usage;     // usage page from IOUSBHID Parser.h which defines general usage
+     uint32_t usagePage; // usage within above page from IOUSBHID Parser.h which defines specific usage

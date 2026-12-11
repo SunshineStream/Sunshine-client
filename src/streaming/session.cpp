@@ -59,6 +59,10 @@
 #include "src/ui/shell_layout.h"
 #include "src/ui/shell_view.h"
 
+#ifdef SUNSHINE_DESKTOP
+  #include "src/network/host_address.h"
+#endif
+
 #ifdef NXDK
 /**
  * @brief Fill an integer with cryptographically strong random bytes on nxdk.
@@ -1859,7 +1863,11 @@ namespace streaming {
     startContext.connectionState = &connectionState;
     startContext.mediaBackend = &resources.mediaBackend;
     configure_stream_start_context(launchResult, remoteInputKey, remoteInputIv, negotiatedOutputMode, streamParameters, &startContext);
-    resources.controller.reset(open_primary_controller(preferredController), startContext.appVersion);
+    bool localHost = false;
+#ifdef SUNSHINE_DESKTOP
+    localHost = network::is_local_host_address(startContext.address);
+#endif
+    resources.controller.reset(open_primary_controller(preferredController), startContext.appVersion, localHost);
     if (startContext.appVersion != startContext.reportedAppVersion) {
       logging::info(
         "stream",

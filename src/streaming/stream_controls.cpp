@@ -17,6 +17,7 @@
 
 // local includes
 #include "src/input/controller_protocol.h"
+#include "src/input/host_gamepad.h"
 #include "src/input/shell_controller.h"
 #include "src/logging/log_file.h"
 #include "src/logging/logger.h"
@@ -503,13 +504,18 @@ namespace streaming {
     close();
   }
 
-  void StreamControls::reset(SDL_Gamepad *controller, std::string_view appVersion) {
+  void StreamControls::reset(SDL_Gamepad *controller, std::string_view appVersion, bool localHost) {
     close();
     router_.configure_host(appVersion);
+    localHost_ = localHost;
     controllerSlotsSynchronized_ = false;
-    devices_[0].handle = controller;
     if (controller != nullptr) {
-      devices_[0].shortcuts = shortcut_bindings(controller);
+      if (accepts_gamepad(SDL_GetGamepadID(controller))) {
+        devices_[0].handle = controller;
+        devices_[0].shortcuts = shortcut_bindings(controller);
+      } else {
+        SDL_CloseGamepad(controller);
+      }
     }
     open_connected_gamepads();
     poll();
@@ -566,6 +572,23 @@ namespace streaming {
     }
   }
 
+  bool StreamControls::accepts_gamepad(SDL_JoystickID instance) const {
+    if (!localHost_) {
+      return true;
+    }
+    SDL_LockJoysticks();
+    const auto *name = SDL_GetJoystickNameForID(instance);
+    const auto *path = SDL_GetJoystickPathForID(instance);
+    const std::string deviceName = name != nullptr ? name : "";
+    const std::string devicePath = path != nullptr ? path : "";
+    SDL_UnlockJoysticks();
+    if (input::is_host_gamepad(localHost_, deviceName, devicePath)) {
+      logging::debug("input", "Skipping local host gamepad " + std::to_string(instance));
+      return false;
+    }
+    return true;
+  }
+
   void StreamControls::open_if_needed(SDL_JoystickID instance) {
     for (const auto &device : devices_) {
       if (device.handle != nullptr && SDL_GetGamepadID(device.handle) == instance) {
@@ -575,6 +598,9 @@ namespace streaming {
     for (int index = 0; index < router_.controller_limit(); ++index) {
       auto &device = devices_[index];
       if (device.handle == nullptr) {
+        if (!accepts_gamepad(instance)) {
+          return;
+        }
         device = {};
         device.handle = SDL_OpenGamepad(instance);
         if (device.handle != nullptr) {

@@ -44,4 +44,11 @@ namespace network {
    */
   std::string format_host_endpoint(std::string_view address, uint16_t port);
 
+  /**
+   * @brief Check whether a numeric host address belongs to this machine.
+   * @param address Numeric IPv4 or IPv6 endpoint, without its port.
+   * @return True for loopback and addresses assigned to a local interface.
+   */
+  bool is_local_host_address(std::string_view address);
+
 }  // namespace network

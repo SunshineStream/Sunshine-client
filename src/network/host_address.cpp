@@ -1,6 +1,6 @@
 /**
  * @file src/network/host_address.cpp
- * @brief Parse and format IPv6 literals without resolving DNS names.
+ * @brief Parse, format and compare numeric host addresses.
  */
 // class header include
 #include "src/network/host_address.h"
@@ -10,15 +10,72 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cstring>
+#include <vector>
 
 #if defined(NXDK)
   #include <lwip/inet.h>
 #elif defined(_WIN32)
+  #include <iphlpapi.h>
   #include <netioapi.h>
 #else
   #include <arpa/inet.h>
+  #if !defined(__ANDROID__)
+    #include <ifaddrs.h>
+  #endif
   #include <net/if.h>
 #endif
+
+namespace {
+
+  /**
+   * @brief Store comparable address bytes and the scope of link-local IPv6 addresses.
+   */
+  struct LocalAddress {
+    in_addr ipv4 {};  ///< IPv4 address when isIpv4 is true.
+    in6_addr ipv6 {};  ///< Native IPv6 address when isIpv4 is false.
+    uint32_t scope = 0;  ///< Link-local IPv6 interface index.
+    bool isIpv4 = false;  ///< Also true for IPv4-mapped IPv6 addresses.
+  };
+
+  /**
+   * @brief Normalize an IPv6 socket address, extracting IPv4-mapped addresses.
+   * @param address Address returned by the OS or parsed from a host literal.
+   * @return Address in the form used for local comparisons.
+   */
+  LocalAddress local_address(const sockaddr_in6 &address) {
+    if (IN6_IS_ADDR_V4MAPPED(&address.sin6_addr)) {
+      LocalAddress mapped {};
+      mapped.isIpv4 = true;
+      std::memcpy(&mapped.ipv4, &address.sin6_addr.s6_addr[12], sizeof(mapped.ipv4));
+      return mapped;
+    }
+    return {{}, address.sin6_addr, IN6_IS_ADDR_LINKLOCAL(&address.sin6_addr) ? address.sin6_scope_id : 0, false};
+  }
+
+  /**
+   * @brief Compare a local interface address to the normalized stream endpoint.
+   * @param endpoint Address used for the stream.
+   * @param address Address assigned to a local interface.
+   * @return True when both addresses refer to the same interface endpoint.
+   */
+  [[maybe_unused]] bool matches_local_address(const LocalAddress &endpoint, const sockaddr &address) {
+    const void *native = &address;
+    if (address.sa_family == AF_INET) {
+      return endpoint.isIpv4 && endpoint.ipv4.s_addr == static_cast<const sockaddr_in *>(native)->sin_addr.s_addr;
+    }
+    if (address.sa_family == AF_INET6) {
+      const auto candidate = local_address(*static_cast<const sockaddr_in6 *>(native));
+      if (endpoint.isIpv4 && candidate.isIpv4) {
+        return endpoint.ipv4.s_addr == candidate.ipv4.s_addr;
+      }
+      return !endpoint.isIpv4 && !candidate.isIpv4 && endpoint.scope == candidate.scope &&
+             std::memcmp(&endpoint.ipv6, &candidate.ipv6, sizeof(endpoint.ipv6)) == 0;
+    }
+    return false;
+  }
+
+}  // namespace
 
 namespace network {
 
@@ -76,6 +133,72 @@ namespace network {
       return '[' + std::string(address) + "]:" + portText;
     }
     return std::string(address) + ':' + portText;
+  }
+
+  bool is_local_host_address(std::string_view address) {
+    if (address.empty() || address.find('\0') != std::string_view::npos) {
+      return false;
+    }
+
+    LocalAddress endpoint {};
+    if (sockaddr_in6 ipv6 {}; parse_ipv6_address(address, ipv6)) {
+      endpoint = local_address(ipv6);
+    } else if (inet_pton(AF_INET, std::string(address).c_str(), &endpoint.ipv4) == 1) {
+      endpoint.isIpv4 = true;
+    } else {
+      return false;
+    }
+
+    if (endpoint.isIpv4) {
+      const auto ipv4 = ntohl(endpoint.ipv4.s_addr);
+      if (ipv4 >> 24U == 127) {
+        return true;
+      }
+      if (ipv4 == 0 || ipv4 >= 0xE0000000U) {
+        return false;
+      }
+    } else {
+      if (IN6_IS_ADDR_LOOPBACK(&endpoint.ipv6)) {
+        return true;
+      }
+      if (IN6_IS_ADDR_UNSPECIFIED(&endpoint.ipv6) || IN6_IS_ADDR_MULTICAST(&endpoint.ipv6)) {
+        return false;
+      }
+    }
+
+#if defined(_WIN32) && !defined(NXDK)
+    ULONG bytes = 15000;
+    const auto entries_for = [](ULONG size) {
+      return (size + sizeof(IP_ADAPTER_ADDRESSES) - 1) / sizeof(IP_ADAPTER_ADDRESSES);
+    };
+    std::vector<IP_ADAPTER_ADDRESSES> adapters(entries_for(bytes));
+    constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    ULONG status = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, adapters.data(), &bytes);
+    if (status == ERROR_BUFFER_OVERFLOW) {
+      adapters.resize(entries_for(bytes));
+      status = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, adapters.data(), &bytes);
+    }
+    if (status == NO_ERROR) {
+      for (const auto *adapter = adapters.data(); adapter != nullptr; adapter = adapter->Next) {
+        for (const auto *entry = adapter->FirstUnicastAddress; entry != nullptr; entry = entry->Next) {
+          if (entry->Address.lpSockaddr != nullptr && matches_local_address(endpoint, *entry->Address.lpSockaddr)) {
+            return true;
+          }
+        }
+      }
+    }
+#elif !defined(NXDK) && !defined(__ANDROID__)
+    ifaddrs *interfaces = nullptr;
+    if (getifaddrs(&interfaces) == 0) {
+      bool found = false;
+      for (const auto *entry = interfaces; entry != nullptr && !found; entry = entry->ifa_next) {
+        found = entry->ifa_addr != nullptr && matches_local_address(endpoint, *entry->ifa_addr);
+      }
+      freeifaddrs(interfaces);
+      return found;
+    }
+#endif
+    return false;
   }
 
 }  // namespace network
