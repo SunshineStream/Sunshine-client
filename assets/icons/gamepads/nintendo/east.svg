@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="45 45 422 422">
+  <!--Adapted from A by Zacksly. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/. Color and viewport adapted for Sunshine.-->
+  <circle cx="256" cy="256" r="166.22" fill="#171717" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="23" />
+  <path d="M267.85,179.76H246.93L183.36,324.09l25.3-.43L225.06,287h64.29l14.72,33.17,25.33.5Zm-32,83.09,21.46-47.93,21.27,47.93Z" fill="#FFFFFF" />
+</svg>

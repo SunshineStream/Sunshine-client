@@ -27,6 +27,8 @@ find_package(FFmpeg CONFIG REQUIRED COMPONENTS avcodec avutil swresample swscale
 find_package(lwIP CONFIG REQUIRED)
 find_package(libusbohci CONFIG REQUIRED)
 find_package(JitterEntropy CONFIG REQUIRED)
+xbdk_import_pkgconfig(XBDK::ControllerManagement driver-firmware xbox-wireless)
+xbdk_import_pkgconfig(XBDK::FirmwareHttps ca-certificates-update libcurl)
 
 # ENet and the client use the POSIX compatibility headers bundled with lwIP.
 get_target_property(SUNSHINE_XBOX_LWIP_INCLUDE_DIR lwIP::lwIP INTERFACE_INCLUDE_DIRECTORIES)
@@ -75,6 +77,8 @@ set(SUNSHINE_XBOX_LIBRARIES
         ZLIB::ZLIB
         XBDK::Runtime
         XBDK::AutomountD
+        XBDK::ControllerManagement
+        XBDK::FirmwareHttps
         XBDK::WinMM
         sunshine_nxdk_compat
         sunshine_pbkit_scanout

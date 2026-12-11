@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 512 512">
+  <!--Adapted from L by Zacksly. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/. Color and viewport adapted for Sunshine.-->
+  <path d="M224,301.29V203.4H246.6v78H294v19.86Z" fill="#FFFFFF" />
+  <path d="M51.12,171.15H460.88a0,0,0,0,1,0,0v54.09A115.61,115.61,0,0,1,345.27,340.85H51.12a0,0,0,0,1,0,0V171.15A0,0,0,0,1,51.12,171.15Z" transform="translate(512 512) rotate(180)" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="24" />
+</svg>

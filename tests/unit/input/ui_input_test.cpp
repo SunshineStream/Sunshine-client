@@ -68,6 +68,16 @@ TEST(UiInputTest, MapsDirectionalCommandsToGridSteps) {
   EXPECT_EQ(input::navigation_step(input::UiCommand::activate), (std::pair<int, int> {0, 0}));
 }
 
+/** @brief Vertical stick scrolling repeats, stops at neutral and reverses without moving row focus. */
+TEST(UiInputTest, ScrollsFromAHeldVerticalStick) {
+  input::DirectionNavigation navigation;
+  EXPECT_EQ(navigation.update_scroll_stick(20000, 100), input::UiCommand::next_page);
+  EXPECT_EQ(navigation.update_scroll_stick(20000, 101), input::UiCommand::none);
+  EXPECT_EQ(navigation.update_scroll_stick(20000, 100 + input::NAVIGATION_INITIAL_REPEAT_MILLISECONDS), input::UiCommand::next_page);
+  EXPECT_EQ(navigation.update_scroll_stick(0, 400), input::UiCommand::none);
+  EXPECT_EQ(navigation.update_scroll_stick(-20000, 405), input::UiCommand::previous_page);
+}
+
 /**
  * @brief Keyboard navigation uses the same initial delay and interval as controller navigation.
  */

@@ -201,6 +201,18 @@ namespace ui {
    */
   ShellRect calculate_shell_dialog(int width, int height, int desiredWidth, int desiredHeight);
 
+  inline constexpr int SHELL_ACTION_ROW_SPACING = 6;  ///< Vertical gap shared by modal list sizing and rendering.
+
+  /**
+   * @brief Measure complete action rows including the gaps between them.
+   * @param count Number of visible or reserved rows.
+   * @param rowHeight Height of a single row.
+   * @return List height with no trailing gap.
+   */
+  constexpr int shell_action_rows_height(int count, int rowHeight) {
+    return count > 0 ? count * rowHeight + (count - 1) * SHELL_ACTION_ROW_SPACING : 0;
+  }
+
   /**
    * @brief Fixed positions for the stream launch card across all startup steps.
    */

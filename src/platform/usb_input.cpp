@@ -26,6 +26,7 @@ extern "C" {
 
 // local includes
 #include "src/input/usb_hid.h"
+#include "src/platform/xbox_controllers.h"
 
 // The static Xbox SDL package exposes these internal entry points to its drivers.
 extern "C" {
@@ -225,12 +226,14 @@ namespace {
 static void initialize_usb_input() {
   usbh_hid_init();
   usbh_install_hid_conn_callback(connected, disconnected);
+  input::xbox_controllers::register_wireless();
 }
 
 /**
  * @brief Drain USB input from SDL's platform event pump without calling SDL at DPC level.
  */
 static void pump_usb_input() {
+  input::xbox_controllers::poll_wireless();
   static input::BootHidInput input(dispatch);
   for (;;) {
     UsbReport report;

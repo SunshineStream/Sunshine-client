@@ -166,12 +166,10 @@ namespace {
     std::atomic<bool> connectionTerminated = false;
     std::atomic<bool> poorConnection = false;
     std::atomic<bool> stopRequested = false;
-#ifdef SUNSHINE_NATIVE_CLIENT
     std::array<std::atomic<std::uint64_t>, 4> rumble {};  ///< Latest motor levels per host slot, with a pending marker.
     std::array<std::atomic<std::uint64_t>, 4> triggerRumble {};  ///< Latest trigger motor levels per host slot.
     std::array<std::array<std::atomic<std::uint32_t>, 2>, 4> motion {};  ///< Pending sensor rates per host slot.
     std::array<std::atomic<std::uint32_t>, 4> leds {};  ///< Pending controller colors per host slot.
-#endif
     StreamProtocolLogBuffer protocolLog;  ///< Recent protocol messages reported by Moonlight callbacks.
   };
 
@@ -984,7 +982,6 @@ namespace {
     logging::info("stream", "Streaming transport started");
   }
 
-#ifdef SUNSHINE_NATIVE_CLIENT
   /**
    * @brief Publish a host rumble request for the SDL event thread.
    * @param slot Host controller slot.
@@ -1024,7 +1021,6 @@ namespace {
       state->leds[slot].store((1U << 24) | (static_cast<std::uint32_t>(red) << 16) | (static_cast<std::uint32_t>(green) << 8) | blue);
     }
   }
-#endif
 
   void on_connection_terminated(int errorCode) {
     if (StreamConnectionState *connectionState = active_connection_state(); connectionState != nullptr) {
@@ -1179,7 +1175,6 @@ namespace {
       }
     }
 #endif
-#ifdef SUNSHINE_NATIVE_CLIENT
     for (unsigned int slot = 0; slot < connectionState->rumble.size(); ++slot) {
       if (const auto effect = connectionState->rumble[slot].exchange(0); effect != 0) {
         resources->controller.rumble(slot, static_cast<std::uint16_t>(effect >> 16), static_cast<std::uint16_t>(effect), false);
@@ -1196,7 +1191,6 @@ namespace {
         }
       }
     }
-#endif
     if (wasVisible && !resources->controller.has_overlay()) {
       resources->statisticsSampler = {};
     }
@@ -1811,7 +1805,6 @@ namespace streaming {
     }
 
     enable_stream_controller_events();
-    resources.controller.reset(open_primary_controller(preferredController));
     resources.controller.configure(settings.controls.screenshotDirectory, settings.controls.keyboardDockTop, app::screenshot_source(host, app));
     ScopedThreadPriority streamThreadPriority(SDL_THREAD_PRIORITY_HIGH);
 
@@ -1866,6 +1859,7 @@ namespace streaming {
     startContext.connectionState = &connectionState;
     startContext.mediaBackend = &resources.mediaBackend;
     configure_stream_start_context(launchResult, remoteInputKey, remoteInputIv, negotiatedOutputMode, streamParameters, &startContext);
+    resources.controller.reset(open_primary_controller(preferredController), startContext.appVersion);
     if (startContext.appVersion != startContext.reportedAppVersion) {
       logging::info(
         "stream",
@@ -1893,12 +1887,10 @@ namespace streaming {
     );
     resources.mediaBackend.initialize_callbacks(&startContext.videoCallbacks, &startContext.audioCallbacks);
     startContext.connectionCallbacks.stageStarting = on_stage_starting;
-#ifdef SUNSHINE_NATIVE_CLIENT
     startContext.connectionCallbacks.rumble = on_controller_rumble<false>;
     startContext.connectionCallbacks.rumbleTriggers = on_controller_rumble<true>;
     startContext.connectionCallbacks.setMotionEventState = on_controller_motion;
     startContext.connectionCallbacks.setControllerLED = on_controller_led;
-#endif
     startContext.connectionCallbacks.stageComplete = on_stage_complete;
     startContext.connectionCallbacks.stageFailed = on_stage_failed;
     startContext.connectionCallbacks.connectionStarted = on_connection_started;

@@ -8,10 +8,14 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <set>
+#include <string_view>
 
 namespace input {
+  inline constexpr int MAX_STREAM_CONTROLLERS = std::numeric_limits<std::uint16_t>::digits;  ///< One controller per bit in the stream's active mask.
+
   /**
    * @brief Decide whether desktop gameplay should own the system pointer.
    * @param playing True while the stream is connected and running.
@@ -64,7 +68,7 @@ namespace input {
   };
 
   /**
-   * @brief Routes four stable controller slots and merges physical and virtual input sources.
+   * @brief Routes stable controller slots and merges physical and virtual input sources.
    */
   class StreamInput {
   public:
@@ -75,9 +79,19 @@ namespace input {
      */
     explicit StreamInput(Sink sink);
     /**
+     * @brief Set the controller capacity before connecting any gamepads for this stream.
+     * @param appVersion Normalized host appversion passed to moonlight-common-c.
+     */
+    void configure_host(std::string_view appVersion);
+    /**
+     * @brief Read the number of independent controller slots available on the current host.
+     * @return The negotiated protocol's slot count.
+     */
+    int controller_limit() const;
+    /**
      * @brief Reserve the lowest free controller slot without renumbering connected pads.
      * @param device Unsigned SDL3 instance ID represented in the signed slot domain.
-     * @return Slot index, or -1 when four controllers are already connected.
+     * @return Slot index, or -1 when the device ID is invalid or the host's slots are full.
      */
     int connect(std::int64_t device);
     /**
@@ -142,9 +156,14 @@ namespace input {
      * @brief Release all held host input before transport shutdown.
      */
     void release_all();
+
+    /**
+     * @brief Clear unoccupied slots that Sunshine retained from an earlier connection.
+     */
+    void clear_inactive_controller_slots();
     /**
      * @brief Read the connected controller bit mask.
-     * @return Bits zero through three.
+     * @return One bit per connected controller, indexed by its host slot.
      */
     std::uint16_t active_mask() const;
     /**
@@ -182,7 +201,8 @@ namespace input {
      */
     void digital(StreamPacketType type, std::map<int, std::set<int>> &held, int source, int code, bool pressed, int modifiers) const;
     Sink sink_;  ///< Ordered transport sink.
-    std::array<Slot, 4> slots_ {};  ///< Stable slots, never compacted on removal.
+    std::array<Slot, MAX_STREAM_CONTROLLERS> slots_ {};  ///< Stable slots, never compacted on removal.
+    int controllerLimit_ = MAX_STREAM_CONTROLLERS;  ///< Host-supported subset of the controller slots.
     std::map<int, std::set<int>> keys_;  ///< Sources holding each host key.
     std::map<int, std::set<int>> buttons_;  ///< Sources holding each host mouse button.
     bool captured_ = false;  ///< Local UI currently owns gameplay input.

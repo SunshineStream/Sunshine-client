@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="45 45 422 422">
+  <!--Adapted from X by Zacksly. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/. Color and viewport adapted for Sunshine.-->
+  <circle cx="256" cy="256" r="166.22" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="23" />
+  <polygon points="312.75 185.65 286.36 185.42 256.88 233.25 227.4 185.42 201.02 185.65 242.14 254.05 194.16 332.83 220.54 333.06 256.88 274.86 293.22 333.06 319.61 332.83 271.62 254.05 312.75 185.65" fill="#FFFFFF" />
+</svg>

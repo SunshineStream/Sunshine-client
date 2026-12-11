@@ -14,6 +14,7 @@ list(REMOVE_ITEM SUNSHINE_SOURCES
         "${SUNSHINE_SOURCE_ROOT}/src/_nxdk_compat/poll_compat.cpp")
 
 set(SUNSHINE_TEST_EXCLUDED_SOURCES
+        "${SUNSHINE_SOURCE_ROOT}/src/input/controller_settings.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/input/shell_controller.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/main.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/streaming/audio_player.cpp"
@@ -25,6 +26,7 @@ set(SUNSHINE_TEST_EXCLUDED_SOURCES
         "${SUNSHINE_SOURCE_ROOT}/src/streaming/session.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/streaming/stream_controls.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/platform/usb_input.cpp"
+        "${SUNSHINE_SOURCE_ROOT}/src/platform/xbox_controllers.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/ui/shell_screen.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/ui/save_indicator.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/ui/sunshine_logo.cpp"

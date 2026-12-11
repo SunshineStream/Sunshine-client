@@ -70,6 +70,12 @@ namespace input {
     return update(std::max(horizontal, vertical) >= threshold ? direction : UiCommand::none, now);
   }
 
+  UiCommand DirectionNavigation::update_scroll_stick(short y, std::uint32_t now) {
+    const auto command = y < 0 ? UiCommand::previous_page : UiCommand::next_page;
+    const int threshold = command == command_ ? STICK_NAVIGATION_RELEASE_THRESHOLD : STICK_NAVIGATION_THRESHOLD;
+    return update(std::abs(static_cast<int>(y)) >= threshold ? command : UiCommand::none, now);
+  }
+
   UiCommand DirectionNavigation::update(UiCommand command, std::uint32_t now) {
     if (command == UiCommand::none || !is_repeatable_ui_command(command)) {
       reset();

@@ -22,8 +22,27 @@ namespace input {
    * @brief Device whose intentional input most recently controlled the UI.
    */
   enum class UiInputDevice {
+    none,  ///< Show action labels without device-specific hints.
     gamepad,  ///< Show controller button glyphs.
     keyboard,  ///< Show keyboard keycaps.
+  };
+
+  /**
+   * @brief Physical button artwork used by the controller driving the UI.
+   */
+  enum class GamepadGlyphs {
+    generic,  ///< Positional face indicators for an unidentified layout.
+    xbox_original,  ///< Original Xbox controllers with White and Black buttons.
+    xbox360,  ///< Xbox 360 layout with Back and Start.
+    xbox_one_series,  ///< Xbox One and Series layout with View and Menu.
+    dualshock4,  ///< DualShock 4 layout with Share and Options.
+    dualsense,  ///< DualSense layout with Create and Options.
+    switch_pro,  ///< Nintendo Switch Pro layout with minus and plus.
+    switch_2_pro,  ///< Nintendo Switch 2 Pro layout and styling.
+    steam_controller_2,  ///< Second-generation Steam Controller layout.
+    gamecube,  ///< Original GameCube controls.
+    gamecube_switch_2,  ///< GameCube controls with the additional Switch 2 buttons.
+    dualshock3,  ///< Earlier PlayStation face legends with Back and Start.
   };
 
   /**
@@ -150,6 +169,14 @@ namespace input {
      * @return At most one directional step, or none at neutral or before a repeat is due.
      */
     UiCommand update_stick(short x, short y, std::uint32_t now);
+
+    /**
+     * @brief Convert a held vertical stick into repeating scroll commands.
+     * @param y Raw vertical axis value with positive values pointing down.
+     * @param now Monotonic time in milliseconds.
+     * @return Previous or next scroll command, or none inside the dead zone or between repeats.
+     */
+    UiCommand update_scroll_stick(short y, std::uint32_t now);
     /**
      * @brief Clear the held direction on a page or input-device transition.
      */
@@ -228,6 +255,7 @@ namespace input {
     std::uint32_t leftTriggerRepeatTick = 0;  ///< Press or repeat tick for this input.
     std::uint32_t rightTriggerRepeatTick = 0;  ///< Press or repeat tick for this input.
     ControllerNavigationHolds controllerNavigation;  ///< Directional repeat state.
+    DirectionNavigation documentScrollStick;  ///< Right-stick repeat state scoped to an open document.
 #ifdef SUNSHINE_NATIVE_CLIENT
     ShellTouchGesture touch;  ///< Active gesture used for shell navigation.
 #endif

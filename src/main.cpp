@@ -43,6 +43,7 @@
 
 #ifdef NXDK
   #include "src/platform/usb_input.h"
+  #include "src/platform/xbox_controllers.h"
 #endif
 
 namespace {
@@ -365,6 +366,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   );
   if (window == nullptr) {
     const int exitCode = report_startup_failure("sdl", std::string("SDL_CreateWindow failed: ") + SDL_GetError());
+#ifdef NXDK
+    input::xbox_controllers::shutdown_services();
+#endif
     SDL_Quit();
     return exitCode;
   }
@@ -402,6 +406,11 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
 #endif
 
   finish_startup_task(clientState, &startupTask);
+#ifdef NXDK
+  if constexpr (!app::SCREENSHOT_DEMO_ENABLED) {
+    input::xbox_controllers::initialize_firmware_https();
+  }
+#endif
   startup::log_video_modes(videoModeSelection);
 
   logging::info("app", "Starting interactive shell");
@@ -417,6 +426,9 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
     }
   }
 
+#ifdef NXDK
+  input::xbox_controllers::shutdown_services();
+#endif
   SDL_DestroyWindow(window);
   SDL_Quit();
   return exitCode;

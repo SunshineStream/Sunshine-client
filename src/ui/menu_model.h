@@ -7,6 +7,7 @@
 // standard includes
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,20 @@ namespace ui {
     std::string label;  ///< User-facing label shown in the menu.
     std::string description;  ///< Helper copy explaining what the item changes or activates.
     bool enabled;  ///< True when the item can be selected and activated.
+    std::string iconAssetPath {};  ///< Optional icon identifying the row's device or action.
+    std::string statusIconAssetPath {};  ///< Optional status icon at the trailing edge.
+    std::optional<bool> checked {};  ///< Checkbox state when the action represents a toggle.
+
+    /**
+     * @brief Compare visible content and action identity for a refreshed menu.
+     * @param left First item.
+     * @param right Second item.
+     * @return True when both items have identical content.
+     */
+    friend bool operator==(const MenuItem &left, const MenuItem &right) {
+      return left.id == right.id && left.label == right.label && left.description == right.description && left.enabled == right.enabled &&
+             left.iconAssetPath == right.iconAssetPath && left.statusIconAssetPath == right.statusIconAssetPath && left.checked == right.checked;
+    }
   };
 
   /**

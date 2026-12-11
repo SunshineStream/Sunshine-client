@@ -130,7 +130,15 @@ Missing artwork uses Lucide desktop or gamepad placeholders.
 Use the D-pad or left stick to navigate, **A** to select, **B** to go back and **Y** for host or app
 actions. Move up from the first PC row to reach Settings, Support and Add Host.
 With a keyboard, hold the arrows to navigate, use **Enter** to select, **Esc** to go back, and **M**
-for host or app actions. Button hints follow the keyboard or controller you are using.
+for host or app actions. Button hints follow the keyboard or the SDL gamepad driving the interface.
+Sunshine shows shortcuts for the last keyboard or connected gamepad used for navigation. Mouse and
+touch input leave these shortcuts in place. With no active keyboard or gamepad, the shortcuts are hidden.
+Xbox, PlayStation, and GameCube use color glyphs. Switch Pro and Steam Controller (2nd generation)
+use white legends. Glyphs vary by model for controls such as the original Xbox White and Black buttons.
+Unidentified gamepads use generic glyphs for standard controls, Home, and Share.
+**Settings → Input** lists connected gamepads. Open a gamepad's details to see additional buttons
+reported by SDL for that model. On desktop and mobile, pair Bluetooth gamepads in the operating
+system's settings.
 On the hosts page, **Alt + F4** exits the client. **PgUp / PgDn** scroll the log viewer;
 hold **Shift** for faster scrolling. **Backspace** dismisses a notification or changes the log pane.
 
@@ -275,7 +283,30 @@ Mouse mode uses the invoking controller's **left stick** for movement and **A / 
 clicks. Disable mouse mode through the wheels to use that controller for gameplay again.
 Other gamepads and physical keyboards and mice can be used at the same time.
 
-Up to four gamepads are supported as separate controllers in Sunshine.
+Sunshine streams can use up to 16 SDL-mapped gamepads, depending on what the client hardware can
+connect. Modern USB gamepads include Xbox 360, Xbox One and Series, DualShock 4, DualSense,
+Switch Pro, and the second-generation Steam Controller with a full-speed USB connection supported
+by XBDK.
+
+Open **Settings → Input → Devices** to see connected controllers and saved Bluetooth pairings.
+Select **Pair a Bluetooth controller**, put the controller in pairing mode, and choose it when it appears.
+The pairing dialog closes and a notification appears once XBDK saves the pairing.
+Select a saved device to reconnect or forget it. Reconnect logging is available under **Bluetooth adapter**.
+XBDK stores pairings per USB Bluetooth adapter under `E:\xbdk\bluetooth`.
+
+With a slim Xbox Wireless Adapter connected, press the pairing buttons on the adapter and controller.
+Paired controllers appear in **Devices** as **Xbox Wireless Controller (Adapter)**, with **Share** in
+the name when the controller exposes that button.
+Open **Settings → Input → Drivers** to see the pinned Realtek Bluetooth and Microsoft Xbox Wireless
+firmware versions and their installation status. Select a driver, then **Review firmware terms** to
+read the publisher's terms. Scroll with the shoulder buttons, the right stick, or **Page Up** and
+**Page Down**. The triggers or **Shift** with **Page Up** and **Page Down** scroll faster. Check **I
+agree to these terms** to enable **Download and install driver**. Use **B** to go back or cancel an active
+download. The Xbox needs network access and a correct clock to retrieve the terms and driver.
+Sunshine provisions XBDK's shared CA store under `E:\xbdk\certs` at startup and refreshes it when
+online. XBDK verifies the firmware files and caches them under `E:\xbdk\drivers`.
+Follow the completion notification to reconnect the adapter if needed.
+
 Standard USB boot keyboards and three-button boot mice are supported through Xbox-to-USB adapters
 attached to the controller ports. Devices must support HID boot protocol; mouse wheels, extra buttons
 and nonstandard gaming devices may not work.
@@ -326,11 +357,24 @@ Performance Stats is disabled.
 
    ```bash
    source "${XDG_DATA_HOME:-$HOME/.local/share}/xbdk/activate.sh"
-   xbdk-pacman -Syu xbdk ffmpeg jitterentropy libusbohci lwip openssl sdl sdl_image sdl_ttf zlib
+   xbdk-pacman -Syu \
+       xbdk \
+       ca-certificates-update \
+       driver-firmware \
+       ffmpeg \
+       jitterentropy \
+       libcurl \
+       libusbohci \
+       lwip \
+       openssl \
+       sdl \
+       sdl_image \
+       sdl_ttf \
+       xbox-wireless \
+       zlib
    xbdk-activate
    ```
 
-   Use an XBDK package with [title ID support](https://github.com/XbFoundry/xbdk/pull/50).
    Add `googletest` to the install command to build the Xbox test ISO with `--xbox-coverage`.
    On Linux and macOS, ensure `patch` is available for Sunshine's Xbox adapters. Documentation builds also need Doxygen, Graphviz and Node.js.
 

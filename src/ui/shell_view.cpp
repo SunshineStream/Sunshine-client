@@ -15,6 +15,7 @@
 
 // local includes
 #include "src/platform/filesystem_utils.h"
+#include "src/ui/controller_glyphs.h"
 
 namespace {
 
@@ -391,7 +392,6 @@ namespace {
       return lines;
     }
 
-    lines.emplace_back("Input options will be added here.");
     return lines;
   }
 
@@ -498,7 +498,7 @@ namespace {
       notifications.push_back({notification.title, notification.message, {}, icon});
     }
     if (!notifications.empty()) {
-      notifications.back().actions = {{"dismiss-notification", notifications.size() > 1U ? "Dismiss latest" : "Dismiss", "icons\\button-x.svg", {}, false}};
+      notifications.back().actions = {{"dismiss-notification", notifications.size() > 1U ? "Dismiss latest" : "Dismiss", "icons\\gamepads\\west.svg", {}, false}};
     }
     return notifications;
   }
@@ -511,8 +511,8 @@ namespace {
       "Press Y on a PC or app for more options.",
     };
     viewModel->modal.footerActions = {
-      {"close", "Close", "icons\\button-a.svg", "icons\\button-start.svg", true},
-      {"back", "Back", "icons\\button-b.svg", {}, false},
+      {"close", "Close", "icons\\gamepads\\south.svg", "icons\\gamepads\\start.svg", true},
+      {"back", "Back", "icons\\gamepads\\east.svg", {}, false},
     };
   }
 
@@ -606,12 +606,12 @@ namespace {
     viewModel->logViewer.scrollOffset = state.settings.logViewerScrollOffset;
     viewModel->logViewer.placement = state.settings.logViewerPlacement;
     viewModel->modal.footerActions = {
-      {"older", "Older", "icons\\button-lb.svg", {}, false},
-      {"newer", "Newer", "icons\\button-rb.svg", {}, false},
-      {"fast-older", "Fast Older", "icons\\button-lt.svg", {}, false},
-      {"fast-newer", "Fast Newer", "icons\\button-rt.svg", {}, false},
-      {"move-pane", "Move Pane", "icons\\button-x.svg", {}, false},
-      {"close", "Close", "icons\\button-b.svg", {}, true},
+      {"older", "Older", "icons\\gamepads\\lb.svg", {}, false},
+      {"newer", "Newer", "icons\\gamepads\\rb.svg", {}, false},
+      {"fast-older", "Fast Older", "icons\\gamepads\\lt.svg", {}, false},
+      {"fast-newer", "Fast Newer", "icons\\gamepads\\rt.svg", {}, false},
+      {"move-pane", "Move Pane", "icons\\gamepads\\west.svg", {}, false},
+      {"close", "Close", "icons\\gamepads\\east.svg", {}, true},
     };
   }
 
@@ -619,8 +619,8 @@ namespace {
     viewModel->modal.title = state.confirmation.title;
     viewModel->modal.lines = state.confirmation.lines;
     viewModel->modal.footerActions = {
-      {"confirm", "OK", "icons\\button-a.svg", {}, state.modal.selectedActionIndex == 0U},
-      {"cancel", "Cancel", "icons\\button-b.svg", {}, state.modal.selectedActionIndex != 0U},
+      {"confirm", "OK", "icons\\gamepads\\south.svg", {}, state.modal.selectedActionIndex == 0U},
+      {"cancel", "Cancel", "icons\\gamepads\\east.svg", {}, state.modal.selectedActionIndex != 0U},
     };
   }
 
@@ -655,9 +655,9 @@ namespace {
         view.buttons.push_back({label, true, i == static_cast<std::size_t>(picker.keyboard.keyIndex), cell.column, cell.row, cell.width, cell.height});
       }
       if (state.shell.inputDevice == input::UiInputDevice::keyboard) {
-        view.footerActions = {{"create", "Create", "icons\\button-start.svg", {}, false}, {"cancel", "Cancel", "icons\\button-b.svg", {}, false}};
+        view.footerActions = {{"create", "Create", "icons\\gamepads\\start.svg", {}, false}, {"cancel", "Cancel", "icons\\gamepads\\east.svg", {}, false}};
       } else {
-        view.footerActions = {{"type", "Type", "icons\\button-a.svg", {}, true}, {"delete", "Delete", "icons\\button-x.svg", {}, false}, {"shift", picker.keyboard.shiftOnce ? "Shift: On" : "Shift", "icons\\button-y.svg", {}, false}, {"create", "Create", "icons\\button-start.svg", {}, false}, {"cancel", "Cancel", "icons\\button-b.svg", {}, false}};
+        view.footerActions = {{"type", "Type", "icons\\gamepads\\south.svg", {}, true}, {"delete", "Delete", "icons\\gamepads\\west.svg", {}, false}, {"shift", picker.keyboard.shiftOnce ? "Shift: On" : "Shift", "icons\\gamepads\\north.svg", {}, false}, {"create", "Create", "icons\\gamepads\\start.svg", {}, false}, {"cancel", "Cancel", "icons\\gamepads\\east.svg", {}, false}};
       }
       return;
     }
@@ -682,7 +682,39 @@ namespace {
       const auto &folder = picker.folders[i];
       view.actions.push_back({folder, picker.path.empty() ? folder : platform::file_name_from_path(folder), true, state.modal.selectedActionIndex == i + 4});
     }
-    view.footerActions = {{"select", "Select", "icons\\button-a.svg", {}, true}, {"use-folder", "Use folder", "icons\\button-y.svg", {}, false}, {"up", "Up", "icons\\button-lb.svg", {}, false}, {"cancel", "Cancel", "icons\\button-b.svg", {}, false}};
+    view.footerActions = {{"select", "Select", "icons\\gamepads\\south.svg", {}, true}, {"use-folder", "Use folder", "icons\\gamepads\\north.svg", {}, false}, {"up", "Up", "icons\\gamepads\\lb.svg", {}, false}, {"cancel", "Cancel", "icons\\gamepads\\east.svg", {}, false}};
+  }
+
+  /**
+   * @brief Build the controller dialog's actions, button legends, document and footer hints.
+   * @param state Current reducer-owned controller dialog.
+   * @param view Receives render-ready dialog content.
+   */
+  void fill_controller_modal_view(const app::ClientState &state, ui::ShellModalView &view) {
+    const auto &dialog = state.controllerDialog;
+    view.title = dialog.title;
+    view.lines = dialog.lines;
+    view.document = dialog.document;
+    view.documentOffset = state.modal.documentOffset;
+    view.minimumActionRows = dialog.minimumActionRows;
+    for (const auto &button : dialog.extraButtons) {
+      view.controllerButtons.push_back({button.iconAssetPath, button.label, button.iconAssetPath, {}, false});
+    }
+    for (std::size_t index = 0; index < dialog.actions.size(); ++index) {
+      const auto &action = dialog.actions[index];
+      view.actions.push_back({action.id, action.label, action.enabled, index == state.modal.selectedActionIndex, action.checked.value_or(false), action.iconAssetPath, action.checked.has_value(), action.statusIconAssetPath});
+    }
+    if (dialog.backAction.empty()) {
+      return;
+    }
+    if (!view.actions.empty()) {
+      view.footerActions.push_back({"select", "Select", "icons\\gamepads\\south.svg", {}, true});
+    }
+    if (view.document) {
+      view.footerActions.push_back({"scroll", "Scroll", "icons\\gamepads\\lb.svg", "icons\\gamepads\\rb.svg", false});
+      view.footerActions.push_back({"fast-scroll", "Fast scroll", "icons\\gamepads\\lt.svg", "icons\\gamepads\\rt.svg", false});
+    }
+    view.footerActions.push_back({"back", dialog.backLabel.empty() ? "Back" : dialog.backLabel, "icons\\gamepads\\east.svg", {}, false});
   }
 
   /**
@@ -723,13 +755,16 @@ namespace {
         viewModel->modal.title = "Stream Summary";
         viewModel->modal.lines = state.streamSummaryLines;
         viewModel->modal.compactBody = true;
-        viewModel->modal.footerActions = {{"confirm-stream-summary", "Confirm", "icons\\button-a.svg", {}, true}};
+        viewModel->modal.footerActions = {{"confirm-stream-summary", "Confirm", "icons\\gamepads\\south.svg", {}, true}};
         return;
       case app::ModalId::log_viewer:
         fill_log_viewer_modal_view(state, viewModel);
         return;
       case app::ModalId::confirmation:
         fill_confirmation_modal_view(state, viewModel);
+        return;
+      case app::ModalId::controller:
+        fill_controller_modal_view(state, viewModel->modal);
         return;
       case app::ModalId::directory_picker:
         fill_directory_picker_view(state, viewModel);
@@ -748,12 +783,12 @@ namespace {
             viewModel->screenshot.path = entry.path;
             viewModel->screenshot.caption = std::to_string(selected + 1) + " / " + std::to_string(viewer.entries.size()) + "    " + app::screenshot_time_label(entry.capturedAt);
             viewModel->modal.footerActions = {
-              {"previous-screenshot", "Previous", "icons\\button-lb.svg", {}, false},
-              {"next-screenshot", "Next", "icons\\button-rb.svg", {}, false},
-              {"delete-screenshot", "Delete", "icons\\button-x.svg", {}, false},
+              {"previous-screenshot", "Previous", "icons\\gamepads\\lb.svg", {}, false},
+              {"next-screenshot", "Next", "icons\\gamepads\\rb.svg", {}, false},
+              {"delete-screenshot", "Delete", "icons\\gamepads\\west.svg", {}, false},
             };
           }
-          viewModel->modal.footerActions.push_back({"back", "Back", "icons\\button-b.svg", {}, false});
+          viewModel->modal.footerActions.push_back({"back", "Back", "icons\\gamepads\\east.svg", {}, false});
           return;
         }
       case app::ModalId::connection_test:
@@ -790,49 +825,49 @@ namespace {
             openLabel = "Open";
           }
           std::vector<ui::ShellFooterAction> actions = {
-            {"open", std::move(openLabel), "icons\\button-a.svg", {}, true},
+            {"open", std::move(openLabel), "icons\\gamepads\\south.svg", {}, true},
           };
           if (state.hosts.focusArea == app::HostsFocusArea::grid && app::selected_host(state) != nullptr) {
-            actions.emplace_back(ui::ShellFooterAction {"host-menu", "Host Menu", "icons\\button-y.svg", {}, false});
+            actions.emplace_back(ui::ShellFooterAction {"host-menu", "Host Menu", "icons\\gamepads\\north.svg", {}, false});
           }
-          actions.emplace_back(ui::ShellFooterAction {"exit", "Exit", "icons\\button-select.svg", "icons\\button-start.svg", false});
+          actions.emplace_back(ui::ShellFooterAction {"exit", "Exit", "icons\\gamepads\\back.svg", "icons\\gamepads\\start.svg", false});
           return actions;
         }
       case app::ScreenId::apps:
         {
           std::vector<ui::ShellFooterAction> actions;
           if (app::selected_app(state) != nullptr) {
-            actions.emplace_back(ui::ShellFooterAction {"launch", app::selected_app(state)->running ? "Resume" : "Launch", "icons\\button-a.svg", {}, true});
-            actions.emplace_back(ui::ShellFooterAction {"app-menu", "App Menu", "icons\\button-y.svg", {}, false});
+            actions.emplace_back(ui::ShellFooterAction {"launch", app::selected_app(state)->running ? "Resume" : "Launch", "icons\\gamepads\\south.svg", {}, true});
+            actions.emplace_back(ui::ShellFooterAction {"app-menu", "App Menu", "icons\\gamepads\\north.svg", {}, false});
           }
-          actions.emplace_back(ui::ShellFooterAction {"back", "Back", "icons\\button-b.svg", {}, false});
+          actions.emplace_back(ui::ShellFooterAction {"back", "Back", "icons\\gamepads\\east.svg", {}, false});
           return actions;
         }
       case app::ScreenId::add_host:
         if (state.addHostDraft.keypad.visible) {
           std::vector<ui::ShellFooterAction> actions {
-            {"enter", "Enter Key", "icons\\button-a.svg", {}, true},
-            {"delete", "Delete", "icons\\button-x.svg", {}, false},
-            {"cancel", "Cancel", "icons\\button-b.svg", {}, false},
+            {"enter", "Enter Key", "icons\\gamepads\\south.svg", {}, true},
+            {"delete", "Delete", "icons\\gamepads\\west.svg", {}, false},
+            {"cancel", "Cancel", "icons\\gamepads\\east.svg", {}, false},
           };
           if (state.addHostDraft.activeField == app::AddHostField::address) {
-            actions.push_back({"change-section", "Prev/Next", "icons\\button-lb.svg", "icons\\button-rb.svg", false});
+            actions.push_back({"change-section", "Prev/Next", "icons\\gamepads\\lb.svg", "icons\\gamepads\\rb.svg", false});
           }
-          actions.push_back({"accept", "Accept", "icons\\button-start.svg", {}, false});
+          actions.push_back({"accept", "Accept", "icons\\gamepads\\start.svg", {}, false});
           return actions;
         }
         return {
-          {"select", "Select", "icons\\button-a.svg", {}, true},
-          {"back", "Back", "icons\\button-b.svg", {}, false},
+          {"select", "Select", "icons\\gamepads\\south.svg", {}, true},
+          {"back", "Back", "icons\\gamepads\\east.svg", {}, false},
         };
       case app::ScreenId::pair_host:
         return {
-          {"back", "Cancel", "icons\\button-b.svg", {}, false},
+          {"back", "Cancel", "icons\\gamepads\\east.svg", {}, false},
         };
       case app::ScreenId::settings:
         return {
-          {"select", "Select", "icons\\button-a.svg", {}, true},
-          {"back", state.settings.focusArea == app::SettingsFocusArea::options ? "Categories" : "Back", "icons\\button-b.svg", {}, false},
+          {"select", "Select", "icons\\gamepads\\south.svg", {}, true},
+          {"back", state.settings.focusArea == app::SettingsFocusArea::options ? "Categories" : "Back", "icons\\gamepads\\east.svg", {}, false},
         };
     }
 
@@ -840,33 +875,33 @@ namespace {
   }
 
   /**
-   * @brief Translate a bundled controller glyph to its working keyboard equivalent.
-   * @param icon Controller icon path.
+   * @brief Translate a positional controller hint to its working keyboard equivalent.
+   * @param icon Family-neutral icon path under the gamepads directory.
    * @return Keyboard keycap label, or an empty string for a non-controller icon.
    */
   std::string keyboard_hint_for_icon(std::string_view icon) {
-    if (icon == "icons\\button-a.svg" || icon == "icons\\button-start.svg") {
+    if (icon == "icons\\gamepads\\south.svg" || icon == "icons\\gamepads\\start.svg") {
       return "Enter";
     }
-    if (icon == "icons\\button-b.svg" || icon == "icons\\button-select.svg") {
+    if (icon == "icons\\gamepads\\east.svg" || icon == "icons\\gamepads\\back.svg") {
       return "Esc";
     }
-    if (icon == "icons\\button-x.svg") {
+    if (icon == "icons\\gamepads\\west.svg") {
       return "Bksp";
     }
-    if (icon == "icons\\button-y.svg") {
+    if (icon == "icons\\gamepads\\north.svg") {
       return "M";
     }
-    if (icon == "icons\\button-lb.svg") {
+    if (icon == "icons\\gamepads\\lb.svg") {
       return "PgUp";
     }
-    if (icon == "icons\\button-rb.svg") {
+    if (icon == "icons\\gamepads\\rb.svg") {
       return "PgDn";
     }
-    if (icon == "icons\\button-lt.svg") {
+    if (icon == "icons\\gamepads\\lt.svg") {
       return "Shift+PgUp";
     }
-    if (icon == "icons\\button-rt.svg") {
+    if (icon == "icons\\gamepads\\rt.svg") {
       return "Shift+PgDn";
     }
     return {};
@@ -893,10 +928,28 @@ namespace {
       if (!action.keyLabel.empty()) {
         action.iconAssetPath.clear();
       }
-      if (!action.secondaryKeyLabel.empty() || action.secondaryIconAssetPath == "icons\\button-start.svg") {
+      if (!action.secondaryKeyLabel.empty() || action.secondaryIconAssetPath == "icons\\gamepads\\start.svg") {
         action.secondaryIconAssetPath.clear();
       }
     }
+  }
+
+  /**
+   * @brief Resolve or hide a family-neutral gamepad hint, leaving physical asset paths intact.
+   * @param path Icon path, with positional hints directly under the gamepads directory.
+   * @param shell Current UI input source.
+   */
+  void resolve_button_hint(std::string &path, const app::ShellState &shell) {
+    constexpr std::string_view prefix = "icons\\gamepads\\";
+    if (path.compare(0, prefix.size(), prefix) != 0 || path.find_first_of("\\/", prefix.size()) != std::string::npos) {
+      return;
+    }
+    if (shell.inputDevice != input::UiInputDevice::gamepad) {
+      path.clear();
+      return;
+    }
+    const auto asset = std::string_view(path).substr(prefix.size());
+    path = "icons\\" + ui::gamepad_glyph_asset(asset, shell.gamepadGlyphs);
   }
 
   /**
@@ -905,21 +958,36 @@ namespace {
    * @param viewModel Receives contextual helpers throughout the shell.
    */
   void fill_input_hints(const app::ClientState &state, ui::ShellViewModel &viewModel) {
-    if (viewModel.modal.visible && !viewModel.modal.busy && viewModel.modal.footerActions.empty()) {
-      if (viewModel.modal.actions.empty()) {
-        viewModel.modal.footerActions = {{"close", "Close", "icons\\button-b.svg", {}, false}};
-      } else {
-        viewModel.modal.footerActions = {{"select", "Select", "icons\\button-a.svg", {}, true}, {"back", "Back", "icons\\button-b.svg", {}, false}};
+    if (state.shell.inputDevice == input::UiInputDevice::none) {
+      viewModel.frame.footerActions.clear();
+      viewModel.keypad.footerActions.clear();
+      viewModel.modal.footerActions.clear();
+      for (auto &notification : viewModel.notification.items) {
+        notification.actions.clear();
       }
-    }
-    if (state.shell.inputDevice != input::UiInputDevice::keyboard) {
       return;
     }
-    use_keyboard_hints(viewModel.frame.footerActions);
-    use_keyboard_hints(viewModel.keypad.footerActions);
-    use_keyboard_hints(viewModel.modal.footerActions);
+    if (viewModel.modal.visible && !viewModel.modal.busy && viewModel.modal.footerActions.empty()) {
+      if (viewModel.modal.actions.empty()) {
+        viewModel.modal.footerActions = {{"close", "Close", "icons\\gamepads\\east.svg", {}, false}};
+      } else {
+        viewModel.modal.footerActions = {{"select", "Select", "icons\\gamepads\\south.svg", {}, true}, {"back", "Back", "icons\\gamepads\\east.svg", {}, false}};
+      }
+    }
+    const auto apply = [&state](std::vector<ui::ShellFooterAction> &actions) {
+      if (state.shell.inputDevice == input::UiInputDevice::keyboard) {
+        use_keyboard_hints(actions);
+      }
+      for (auto &action : actions) {
+        resolve_button_hint(action.iconAssetPath, state.shell);
+        resolve_button_hint(action.secondaryIconAssetPath, state.shell);
+      }
+    };
+    apply(viewModel.frame.footerActions);
+    apply(viewModel.keypad.footerActions);
+    apply(viewModel.modal.footerActions);
     for (auto &notification : viewModel.notification.items) {
-      use_keyboard_hints(notification.actions);
+      apply(notification.actions);
     }
   }
 
@@ -941,24 +1009,22 @@ namespace ui {
   }
 
   bool same_action_dialog_content(const ShellModalView &previous, const ShellModalView &current) {
-    if (previous.folderBrowser != current.folderBrowser || previous.compactBody != current.compactBody || !previous.visible || !current.visible || previous.busy || current.busy || previous.title != current.title || previous.iconAssetPath != current.iconAssetPath || previous.lines != current.lines || previous.actions.size() != current.actions.size() || previous.footerActions.size() != current.footerActions.size()) {
+    if (previous.document || current.document || previous.folderBrowser != current.folderBrowser || previous.compactBody != current.compactBody || previous.minimumActionRows != current.minimumActionRows || !previous.visible || !current.visible || previous.busy || current.busy || previous.title != current.title || previous.iconAssetPath != current.iconAssetPath || previous.lines != current.lines || previous.actions.size() != current.actions.size()) {
       return false;
     }
     for (std::size_t i = 0; i < current.actions.size(); ++i) {
       const auto &a = previous.actions[i];
       const auto &b = current.actions[i];
-      if (std::tie(a.id, a.label, a.enabled, a.checked, a.iconAssetPath, a.checkable) != std::tie(b.id, b.label, b.enabled, b.checked, b.iconAssetPath, b.checkable)) {
+      if (std::tie(a.id, a.label, a.enabled, a.checked, a.iconAssetPath, a.checkable, a.statusIconAssetPath) != std::tie(b.id, b.label, b.enabled, b.checked, b.iconAssetPath, b.checkable, b.statusIconAssetPath)) {
         return false;
       }
     }
-    for (std::size_t i = 0; i < current.footerActions.size(); ++i) {
-      const auto &a = previous.footerActions[i];
-      const auto &b = current.footerActions[i];
-      if (std::tie(a.id, a.label, a.iconAssetPath, a.secondaryIconAssetPath, a.emphasized, a.keyLabel, a.secondaryKeyLabel) != std::tie(b.id, b.label, b.iconAssetPath, b.secondaryIconAssetPath, b.emphasized, b.keyLabel, b.secondaryKeyLabel)) {
-        return false;
-      }
-    }
-    return true;
+    const auto same_hints = [](const auto &before, const auto &after) {
+      return std::equal(before.begin(), before.end(), after.begin(), after.end(), [](const ShellFooterAction &a, const ShellFooterAction &b) {
+        return std::tie(a.id, a.label, a.iconAssetPath, a.secondaryIconAssetPath, a.emphasized, a.keyLabel, a.secondaryKeyLabel) == std::tie(b.id, b.label, b.iconAssetPath, b.secondaryIconAssetPath, b.emphasized, b.keyLabel, b.secondaryKeyLabel);
+      });
+    };
+    return same_hints(previous.footerActions, current.footerActions) && same_hints(previous.controllerButtons, current.controllerButtons);
   }
 
   /**

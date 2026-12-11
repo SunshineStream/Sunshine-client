@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 512 512">
+  <!--Adapted from Menu by Zacksly. CC BY 3.0, https://creativecommons.org/licenses/by/3.0/. Color and viewport adapted for Sunshine.-->
+  <circle cx="256" cy="256" r="166.22" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="24" />
+  <line x1="168.54" y1="254.36" x2="343.46" y2="254.36" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+  <line x1="168.54" y1="207.31" x2="343.46" y2="207.31" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+  <line x1="168.54" y1="301.41" x2="343.46" y2="301.41" fill="none" stroke="#FFFFFF" stroke-miterlimit="10" stroke-width="20" />
+</svg>

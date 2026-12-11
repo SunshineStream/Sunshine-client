@@ -120,8 +120,8 @@ namespace {
   constexpr Uint32 EXIT_COMBO_HOLD_MILLISECONDS = 900U;
   constexpr Uint32 CONTROLLER_NAVIGATION_INITIAL_REPEAT_MILLISECONDS = input::NAVIGATION_INITIAL_REPEAT_MILLISECONDS;
   constexpr Uint32 CONTROLLER_NAVIGATION_REPEAT_MILLISECONDS = input::NAVIGATION_REPEAT_MILLISECONDS;
-  constexpr Uint32 LOG_VIEWER_SCROLL_REPEAT_MILLISECONDS = 110U;
-  constexpr Uint32 LOG_VIEWER_FAST_SCROLL_REPEAT_MILLISECONDS = 45U;
+  constexpr Uint32 SCROLL_REPEAT_MILLISECONDS = 110U;  ///< Time between held shoulder scroll commands.
+  constexpr Uint32 FAST_SCROLL_REPEAT_MILLISECONDS = 45U;  ///< Time between held trigger scroll commands.
   constexpr int SHELL_EVENT_WAIT_TIMEOUT_MILLISECONDS = 2;
   constexpr std::size_t LOG_VIEWER_MAX_LOADED_LINES = 512U;
   constexpr std::size_t LOG_VIEWER_MAX_RENDER_CHARACTERS = 320U;
@@ -336,6 +336,15 @@ namespace {
     std::string error;  ///< User-facing unavailable or decoding error for this path.
   };
 
+  /** @brief Retain the wrapped lines for the current document and available text width. */
+  struct DocumentLayoutCache {
+    std::shared_ptr<const std::vector<std::string>> document;  ///< Source paragraphs used to wrap these lines.
+    std::vector<std::string> lines;  ///< Measured document lines, without any offscreen textures.
+    TTF_Font *font = nullptr;  ///< Font used to wrap the document.
+    int width = 0;  ///< Wrap width after reserving space for the scrollbar.
+    std::size_t maxOffset = 0;  ///< Last complete viewport's starting line.
+  };
+
   /**
    * @brief Renderer-owned resources retained across local input and image dialogs.
    */
@@ -343,6 +352,7 @@ namespace {
     SDL_Window *window = nullptr;  ///< Shared window; needed only for validated partial Xbox framebuffer presentation.
     FolderDialogCache folder;  ///< Shared retained rows for host/app menus, other action dialogs and the folder browser.
     ScreenshotTextureCache screenshot;  ///< At most one decoded capture is retained.
+    DocumentLayoutCache document;  ///< Wrapped text for the active document dialog.
     int modalInnerWidth = 0;  ///< Last modal content width used to build the cached line layout.
     int modalTextHeight = 0;  ///< Cached combined height of the modal body text.
     std::vector<std::string> lines;  ///< Last body lines used to populate the cache.
@@ -466,6 +476,7 @@ namespace {
     clear_folder_dialog_cache(cache->folder);
     destroy_texture(cache->screenshot.texture);
     cache->screenshot = {};
+    cache->document = {};
     clear_cached_text_texture(&cache->titleTexture);
     for (CachedTextTexture &lineTexture : cache->lineTextures) {
       clear_cached_text_texture(&lineTexture);
@@ -1489,6 +1500,81 @@ namespace {
   }
 
   /**
+   * @brief Wrap a document to the available width using the actual dialog font.
+   * @param cache Receives the wrapped lines and their source identity.
+   * @param document Source paragraphs retained by the modal.
+   * @param font Font used for both layout and drawing.
+   * @param width Available width, excluding the scrollbar.
+   * @return True when the source document was laid out successfully.
+   */
+  bool prepare_document_layout(DocumentLayoutCache &cache, const std::shared_ptr<const std::vector<std::string>> &document, TTF_Font *font, int width) {
+    if (cache.document == document && cache.font == font && cache.width == width) {
+      return true;
+    }
+    std::vector<std::string> lines;
+    for (const auto &paragraph : *document) {
+      const auto clean = sanitize_text_for_render(paragraph);
+      if (clean.empty()) {
+        continue;
+      }
+      const std::unique_ptr<TTF_Text, decltype(&TTF_DestroyText)> text(TTF_CreateText(nullptr, font, clean.c_str(), clean.size()), &TTF_DestroyText);
+      if (!text || !TTF_SetTextWrapWidth(text.get(), width) || !TTF_UpdateText(text.get())) {
+        return false;
+      }
+      if (!lines.empty()) {
+        lines.emplace_back();
+      }
+      for (int i = 0; i < text->num_lines; ++i) {
+        TTF_SubString line {};
+        if (!TTF_GetTextSubStringForLine(text.get(), i, &line)) {
+          return false;
+        }
+        auto bytes = std::string_view(clean).substr(line.offset, line.length);
+        while (!bytes.empty() && bytes.back() == ' ') {
+          bytes.remove_suffix(1);
+        }
+        lines.emplace_back(bytes);
+      }
+    }
+    cache = {document, std::move(lines), font, width, 0};
+    return true;
+  }
+
+  /**
+   * @brief Draw the visible document lines and report the last reachable scroll offset.
+   * @param renderer Active shell renderer.
+   * @param font Document font.
+   * @param modal Document and current scroll position.
+   * @param area Fixed rectangle above the dialog actions.
+   * @param cache Reusable paragraph layout.
+   * @return True on a successful render.
+   */
+  bool render_dialog_document(SDL_Renderer *renderer, TTF_Font *font, const ui::ShellModalView &modal, const SDL_Rect &area, DocumentLayoutCache &cache) {
+    constexpr int scrollbarWidth = 8;
+    constexpr int scrollbarGap = 10;
+    const int textWidth = area.w - scrollbarWidth - scrollbarGap;
+    const int lineHeight = TTF_GetFontLineSkip(font) + 3;
+    if (textWidth <= 0 || area.h < lineHeight) {
+      cache.maxOffset = 0;
+      return true;
+    }
+    if (!prepare_document_layout(cache, modal.document, font, textWidth)) {
+      return false;
+    }
+    const auto visible = std::min(cache.lines.size(), static_cast<std::size_t>(area.h / lineHeight));
+    cache.maxOffset = cache.lines.size() - visible;
+    const auto first = std::min(modal.documentOffset, cache.maxOffset);
+    int y = area.y;
+    for (std::size_t index = first; index < first + visible; ++index, y += lineHeight) {
+      if (!render_bounded_text(renderer, font, cache.lines[index], TEXT, {area.x, y, textWidth, lineHeight})) {
+        return false;
+      }
+    }
+    render_vertical_scrollbar(renderer, {area.x + area.w - scrollbarWidth, area.y, scrollbarWidth, area.h}, static_cast<int>(cache.lines.size()), static_cast<int>(visible), static_cast<int>(first));
+    return true;
+  }
+
+  /**
    * @brief Display diagnostics in the shared opaque rounded dialog surface.
    *
    * @param renderer Active renderer.
@@ -1644,7 +1730,7 @@ namespace {
    * @return Row geometry, selected index and scrollbar state.
    */
   ActionRowsLayout action_rows_layout(const std::vector<ui::ShellActionRow> &rows, const SDL_Rect &rect, int rowHeight, const FolderDialogCache *folder) {
-    constexpr int rowSpacing = 6;
+    constexpr int rowSpacing = ui::SHELL_ACTION_ROW_SPACING;
     const int rowStep = rowHeight + rowSpacing;
     const auto visible = static_cast<std::size_t>(std::max(1, (rect.h + rowSpacing) / std::max(1, rowStep)));
     const auto selected = selected_action_index(rows);
@@ -1680,7 +1766,7 @@ namespace {
   }
 
   /**
-   * @brief Render one action's focus, icon, checkbox and retained or ordinary label.
+   * @brief Render one action's focus, icons, checkbox and retained or ordinary label.
    * @param renderer Dialog renderer.
    * @param font Action font.
    * @param row Action content.
@@ -1703,10 +1789,14 @@ namespace {
     }
 
     int labelX = rowRect.x + 12;
+    const int iconSize = std::min(24, rowRect.h - 16);
     if (assetCache != nullptr && !row.iconAssetPath.empty()) {
-      const int iconSize = std::min(24, rowRect.h - 16);
       render_asset_icon(renderer, assetCache, row.iconAssetPath, {labelX, rowRect.y + (rowRect.h - iconSize) / 2, iconSize, iconSize});
       labelX += iconSize + 10;
+    }
+    const bool showStatus = assetCache != nullptr && !row.statusIconAssetPath.empty();
+    if (showStatus) {
+      render_asset_icon(renderer, assetCache, row.statusIconAssetPath, {rowRect.x + rowRect.w - iconSize - 14, rowRect.y + (rowRect.h - iconSize) / 2, iconSize, iconSize});
     }
     const int checkboxSize = row.checkable ? std::min(22, rowRect.h - 16) : 0;
     if (row.checkable) {
@@ -1722,7 +1812,7 @@ namespace {
       }
     }
     const SDL_Color color = row.enabled ? TEXT : MUTED;
-    const int labelWidth = rowRect.x + rowRect.w - labelX - 12 - (row.checkable ? checkboxSize + 16 : 0);
+    const int labelWidth = rowRect.x + rowRect.w - labelX - 12 - (row.checkable ? checkboxSize + 16 : 0) - (showStatus ? iconSize + 10 : 0);
     const int labelY = rowRect.y + (rowRect.h - TTF_GetFontLineSkip(font)) / 2;
     if (folder != nullptr) {
       auto &label = folder->labels[index];
@@ -4379,26 +4469,42 @@ namespace {
    * @param width Logical display width.
    * @param height Framebuffer height.
    * @param folder Optional retained folder state.
+   * @param documentLayout Optional cached text layout for a scrolling document.
    * @return True when the dialog rendered successfully.
    */
-  bool render_shell_dialog(SDL_Renderer *renderer, const DialogFonts &fonts, AssetTextureCache *assetCache, const ui::ShellModalView &modal, int width, int height, FolderDialogCache *folder = nullptr) {
+  bool render_shell_dialog(  // NOSONAR(cpp:S107) shared dialog renderer keeps its optional caches explicit
+    SDL_Renderer *renderer,
+    const DialogFonts &fonts,
+    AssetTextureCache *assetCache,
+    const ui::ShellModalView &modal,
+    int width,
+    int height,
+    FolderDialogCache *folder,
+    DocumentLayoutCache *documentLayout
+  ) {
     const auto &[titleFont, bodyFont, smallFont, hints] = fonts;
     const int padding = std::max(18, height / 40);
     const int dialogWidth = std::min(760, width * 3 / 4);
     const int innerWidth = dialogWidth - padding * 2;
     const int statusIconSize = modal.iconAssetPath.empty() ? 0 : std::max(28, TTF_GetFontLineSkip(titleFont));
     const int titleHeight = std::max(TTF_GetFontLineSkip(titleFont), statusIconSize) + 18;
-    const std::vector<ui::ShellFooterAction> defaultActions = modal.actions.empty() ?
-                                                                std::vector<ui::ShellFooterAction> {{"close", "Close", "icons\\button-b.svg", {}, false}} :
-                                                                std::vector<ui::ShellFooterAction> {{"select", "Select", "icons\\button-a.svg", {}, true}, {"back", "Back", "icons\\button-b.svg", {}, false}};
-    const auto &footerActions = modal.footerActions.empty() ? defaultActions : modal.footerActions;
+    const auto &footerActions = modal.footerActions;
     const int hintHeight = measure_footer_actions_height(smallFont, footerActions, innerWidth, hints);
     const int footerHeight = std::max({40, TTF_GetFontLineSkip(smallFont) + 18, hintHeight});
+    const FooterHintStyle buttonStyle {hints.glyphSize, true};
+    const int buttonHeight = measure_footer_actions_height(smallFont, modal.controllerButtons, innerWidth, buttonStyle);
+    const int buttonSpace = buttonHeight > 0 ? buttonHeight + 12 : 0;
     const int rowHeight = std::max(36, TTF_GetFontLineSkip(bodyFont) + 16);
     const int lineGap = modal.compactBody ? 3 : 8;
     const int textHeight = measure_body_lines_height(smallFont, modal.lines, innerWidth, lineGap);
-    const int actionsHeight = static_cast<int>(modal.actions.size()) * (rowHeight + 6);
-    const SDL_Rect bounds = sdl_rect(ui::calculate_shell_dialog(width, height, dialogWidth, padding * 2 + titleHeight + textHeight + actionsHeight + footerHeight + (modal.compactBody ? 22 : 20)));
+    const int guidanceHeight = textHeight + (textHeight > 0 ? lineGap : 0);
+    const int bodyHeight = modal.document ? height * 45 / 100 : guidanceHeight;
+    const int actionsHeight = ui::shell_action_rows_height(std::max(modal.minimumActionRows, static_cast<int>(modal.actions.size())), rowHeight);
+    constexpr int titleGap = 10;
+    constexpr int rowsInset = 4;
+    constexpr int bottomGap = 12;
+    const int desiredHeight = padding * 2 + titleHeight + titleGap + bodyHeight + rowsInset + actionsHeight + bottomGap + buttonSpace + footerHeight;
+    const SDL_Rect bounds = sdl_rect(ui::calculate_shell_dialog(width, height, dialogWidth, desiredHeight));
     fill_rect(renderer, {0, 0, width, height}, 0, 0, 0, 0xA0);
     render_dialog_surface(renderer, bounds);
     const int titleInset = statusIconSize == 0 ? 0 : statusIconSize + 12;
@@ -4409,25 +4515,39 @@ namespace {
       return false;
     }
     const int footerY = bounds.y + bounds.h - padding - footerHeight;
-    int cursorY = bounds.y + padding + titleHeight + 10;
+    int cursorY = bounds.y + padding + titleHeight + titleGap;
+    const int buttonTop = std::max(cursorY, footerY - buttonSpace);
     // Reserve the directory path / dialog guidance before sizing a scrolling
     // action list, so a large folder cannot push its own breadcrumb offscreen.
-    const int availableHeight = std::max(0, footerY - cursorY - 12);
-    const int actionSpace = std::min(actionsHeight, std::max(0, availableHeight - std::min(textHeight, availableHeight / 3)));
-    const int textBottom = footerY - actionSpace - 12;
+    const int availableHeight = std::max(0, buttonTop - cursorY - bottomGap - rowsInset);
+    const int actionSpace = modal.document ? std::min(actionsHeight, availableHeight) :
+                                             std::min(actionsHeight, std::max(0, availableHeight - std::min(bodyHeight, availableHeight / 3)));
+    const int textBottom = cursorY + availableHeight - actionSpace;
     for (const auto &line : modal.lines) {
+      if (cursorY >= textBottom) {
+        break;
+      }
       int drawnHeight = 0;
       if (!render_bounded_text(renderer, smallFont, line, MUTED, {bounds.x + padding, cursorY, innerWidth, textBottom - cursorY}, &drawnHeight)) {
         return false;
       }
-      cursorY += drawnHeight + lineGap;
+      cursorY = std::min(textBottom, cursorY + drawnHeight + lineGap);
     }
-    const SDL_Rect rows {bounds.x + padding, cursorY + 4, innerWidth, footerY - cursorY - 12};
+    if (modal.document && documentLayout != nullptr) {
+      if (!render_dialog_document(renderer, smallFont, modal, {bounds.x + padding, cursorY, innerWidth, textBottom - cursorY}, *documentLayout)) {
+        return false;
+      }
+      cursorY = textBottom;
+    }
+    const SDL_Rect rows {bounds.x + padding, cursorY + rowsInset, innerWidth, std::max(0, buttonTop - cursorY - bottomGap - rowsInset)};
     if (folder != nullptr) {
       folder->rows = rows;
       folder->rowHeight = rowHeight;
     }
     if (!modal.actions.empty() && !render_action_rows(renderer, bodyFont, modal.actions, rows, rowHeight, {assetCache, true, folder})) {
+      return false;
+    }
+    if (buttonHeight > 0 && !render_footer_actions(renderer, smallFont, assetCache, modal.controllerButtons, {bounds.x + padding, buttonTop, innerWidth, footerY - buttonTop - 12}, buttonStyle)) {
       return false;
     }
     if (modal.streamStartupStep.has_value()) {
@@ -4816,7 +4936,11 @@ namespace {
 
     // Partial redraws depend on a retained window surface. The GPU renderer flips buffers.
     auto *folder = keypadModalLayoutCache != nullptr && keypadModalLayoutCache->window != nullptr ? &keypadModalLayoutCache->folder : nullptr;
-    const bool folderBrowser = viewModel.modal.visible && !viewModel.modal.busy && !viewModel.modal.actions.empty() && !viewModel.logViewer.visible && !viewModel.screenshot.visible && !viewModel.overlay.visible && !viewModel.keypad.visible;
+    auto *documentLayout = keypadModalLayoutCache != nullptr ? &keypadModalLayoutCache->document : nullptr;
+    if (documentLayout != nullptr && !viewModel.modal.document && documentLayout->document) {
+      *documentLayout = {};
+    }
+    const bool folderBrowser = viewModel.modal.visible && !viewModel.modal.busy && !viewModel.modal.document && !viewModel.modal.actions.empty() && !viewModel.logViewer.visible && !viewModel.screenshot.visible && !viewModel.overlay.visible && !viewModel.keypad.visible;
     if (folder != nullptr) {
       if (const bool reusable = !saveFrame.has_value() && folderBrowser && folder->valid && folder->logicalWidth == screenWidth && folder->framebufferWidth == framebufferWidth && folder->framebufferHeight == framebufferHeight && folder->titleFont == titleFont && folder->bodyFont == bodyFont && folder->smallFont == smallFont && ui::same_action_dialog_content(folder->content, viewModel.modal); reusable) {
         const auto selected = selected_action_index(viewModel.modal.actions);
@@ -5030,9 +5154,9 @@ namespace {
         draw_rect(renderer, modalRect, ACCENT.r, ACCENT.g, ACCENT.b);
         render_text_line_simple(renderer, bodyFont, "Log File", ACCENT, modalRect.x + 16, modalRect.y + 16, modalRect.w - 32);
         render_text_line_simple(renderer, smallFont, "The full log viewer could not be rendered safely.", TEXT, modalRect.x + 16, modalRect.y + 54, modalRect.w - 32);
-        render_text_line_simple(renderer, smallFont, (viewModel.modal.footerActions.empty() || viewModel.modal.footerActions.back().keyLabel.empty() ? "Press B to close." : "Press Esc to close."), MUTED, modalRect.x + 16, modalRect.y + 54 + TTF_GetFontLineSkip(smallFont) + 8, modalRect.w - 32);
+        render_footer_actions(renderer, smallFont, assetCache, viewModel.modal.footerActions, {modalRect.x + 16, modalRect.y + 54 + TTF_GetFontLineSkip(smallFont) + 8, modalRect.w - 32, modalRect.h / 2}, hints);
       }
-    } else if (viewModel.modal.visible && !render_shell_dialog(renderer, fonts, assetCache, viewModel.modal, screenWidth, screenHeight, folderBrowser ? folder : nullptr)) {
+    } else if (viewModel.modal.visible && !render_shell_dialog(renderer, fonts, assetCache, viewModel.modal, screenWidth, screenHeight, folderBrowser ? folder : nullptr, documentLayout)) {
       return false;
     }
     if (viewModel.keypad.visible && !render_keypad_dialog(renderer, fonts, assetCache, viewModel, {0, 0, screenWidth, screenHeight}, keypadModalLayoutCache)) {
@@ -5150,30 +5274,58 @@ namespace {
     logging::info("app", "Exit requested from held Start+Back on the hosts screen");
   }
 
+  /**
+   * @brief Check whether a controller dialog is displaying a scrollable document.
+   * @param state Current shell state.
+   * @return True while the document can receive scroll input.
+   */
+  bool controller_document_is_open(const app::ClientState &state) {
+    return state.modal.id == app::ModalId::controller && state.controllerDialog.document;
+  }
+
+  /**
+   * @brief Repeat held shoulder and trigger scroll commands and poll the document's right stick.
+   * @param state Current shell state.
+   * @param controller Active menu gamepad.
+   * @param now Current SDL tick count.
+   * @param inputState Repeat state for held controls.
+   * @param processCommand Dispatches scroll commands into the active modal.
+   */
   template<typename ProcessCommand>
-  void process_log_viewer_repeat_commands(
+  void process_scroll_repeat_commands(
     const app::ClientState &state,
+    SDL_Gamepad *controller,
     Uint32 now,
     ShellInputState *inputState,
     const ProcessCommand &processCommand
   ) {
-    if (inputState == nullptr || state.modal.id != app::ModalId::log_viewer || state.shell.inputDevice != input::UiInputDevice::gamepad) {
+    if (inputState == nullptr || state.shell.inputDevice != input::UiInputDevice::gamepad) {
       return;
     }
 
-    if (inputState->leftShoulderPressed && now - inputState->leftShoulderRepeatTick >= LOG_VIEWER_SCROLL_REPEAT_MILLISECONDS) {
+    const bool documentOpen = controller_document_is_open(state);
+    if (documentOpen && controller != nullptr) {
+      processCommand(inputState->documentScrollStick.update_scroll_stick(SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_RIGHTY), now));
+    } else {
+      inputState->documentScrollStick.reset();
+    }
+    if (!documentOpen && state.modal.id != app::ModalId::log_viewer) {
+      return;
+    }
+
+    if (inputState->leftShoulderPressed && now - inputState->leftShoulderRepeatTick >= SCROLL_REPEAT_MILLISECONDS) {
       inputState->leftShoulderRepeatTick = now;
       processCommand(input::UiCommand::previous_page);
     }
-    if (inputState->rightShoulderPressed && now - inputState->rightShoulderRepeatTick >= LOG_VIEWER_SCROLL_REPEAT_MILLISECONDS) {
+    if (inputState->rightShoulderPressed && now - inputState->rightShoulderRepeatTick >= SCROLL_REPEAT_MILLISECONDS) {
       inputState->rightShoulderRepeatTick = now;
       processCommand(input::UiCommand::next_page);
     }
-    if (inputState->leftTriggerPressed && now - inputState->leftTriggerRepeatTick >= LOG_VIEWER_FAST_SCROLL_REPEAT_MILLISECONDS) {
+    if (inputState->leftTriggerPressed && now - inputState->leftTriggerRepeatTick >= FAST_SCROLL_REPEAT_MILLISECONDS) {
       inputState->leftTriggerRepeatTick = now;
       processCommand(input::UiCommand::fast_previous_page);
     }
-    if (inputState->rightTriggerPressed && now - inputState->rightTriggerRepeatTick >= LOG_VIEWER_FAST_SCROLL_REPEAT_MILLISECONDS) {
+    if (inputState->rightTriggerPressed && now - inputState->rightTriggerRepeatTick >= FAST_SCROLL_REPEAT_MILLISECONDS) {
       inputState->rightTriggerRepeatTick = now;
       processCommand(input::UiCommand::fast_next_page);
     }
@@ -5339,13 +5491,13 @@ namespace {
     if (event.repeat != 0 || inputState == nullptr) {
       return input::UiCommand::none;
     }
+    set_shell_input_device(state, inputState, input::UiInputDevice::keyboard);
 #ifdef SUNSHINE_DESKTOP
     if (event.key == SDLK_F11) {
       ui::toggle_desktop_fullscreen(event.windowID);
       return input::UiCommand::none;
     }
 #endif
-    set_shell_input_device(state, inputState, input::UiInputDevice::keyboard);
     if (event.key == SDLK_F4 && (event.mod & SDL_KMOD_ALT) != 0 && hosts_screen_exit_combo_allowed(state) && !state.modal.active()) {
       state.shell.shouldExit = true;
       return input::UiCommand::none;
@@ -5359,16 +5511,13 @@ namespace {
 #ifdef SUNSHINE_NATIVE_CLIENT
   /**
    * @brief Translate a mouse release while ignoring SDL's synthetic touch mouse events.
-   * @param state Shell state and current input device.
    * @param event SDL mouse button release.
-   * @param inputState Shell input state, if available.
    * @return The mapped command, or none for unbound buttons.
    */
-  input::UiCommand handle_shell_mouse_release(app::ClientState &state, const SDL_MouseButtonEvent &event, ShellInputState *inputState) {
+  input::UiCommand handle_shell_mouse_release(const SDL_MouseButtonEvent &event) {
     if (event.which == SDL_TOUCH_MOUSEID) {
       return input::UiCommand::none;
     }
-    set_shell_input_device(state, inputState, input::UiInputDevice::keyboard);
     switch (event.button) {
       case SDL_BUTTON_LEFT:
         return input::UiCommand::activate;
@@ -5382,6 +5531,89 @@ namespace {
   }
 
 #endif
+
+  /**
+   * @brief Transfer shell navigation and hints to an intentional gamepad input.
+   * @param state Current shell input source.
+   * @param inputState Held input belonging to the previous source.
+   * @param controller Owned shell gamepad slot.
+   * @param instance SDL event source.
+   * @return True when the event belongs to the selected controller.
+   */
+  bool select_shell_gamepad(app::ClientState &state, ShellInputState *inputState, SDL_Gamepad **controller, SDL_JoystickID instance) {
+    const bool changing = *controller == nullptr || SDL_GetGamepadID(*controller) != instance;
+    if (!input::use_shell_controller(controller, instance)) {
+      return false;
+    }
+    if (changing) {
+      reset_shell_input_state(inputState);
+    }
+    if (changing || state.shell.inputDevice != input::UiInputDevice::gamepad) {
+      state.shell.gamepadGlyphs = input::gamepad_glyphs(instance);
+    }
+    set_shell_input_device(state, inputState, input::UiInputDevice::gamepad);
+    return true;
+  }
+
+  /**
+   * @brief Route SDL gamepad events and update the controller used by contextual hints.
+   * @param state Reducer state and current input device.
+   * @param event SDL gamepad event to process.
+   * @param controller Owned primary controller reference.
+   * @param inputState Controller hold timers.
+   * @return Initial command from the event, or none for lifecycle and release events.
+   */
+  input::UiCommand handle_shell_gamepad_event(
+    app::ClientState &state,
+    const SDL_Event &event,
+    SDL_Gamepad **controller,
+    ShellInputState *inputState
+  ) {
+    switch (event.type) {
+      case SDL_EVENT_GAMEPAD_ADDED:
+        handle_controller_device_added(controller, event.gdevice, inputState);
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_REMOVED:
+        if (should_close_removed_controller(*controller, event.gdevice) && state.shell.inputDevice == input::UiInputDevice::gamepad) {
+          set_shell_input_device(state, inputState, input::UiInputDevice::none);
+        }
+        handle_controller_device_removed(controller, event.gdevice, inputState);
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_REMAPPED:
+        if (should_close_removed_controller(*controller, event.gdevice)) {
+          state.shell.gamepadGlyphs = input::gamepad_glyphs(event.gdevice.which);
+        }
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (translate_controller_button(event.gbutton.button) != input::UiCommand::none && select_shell_gamepad(state, inputState, controller, event.gbutton.which)) {
+          return handle_controller_button_down_event(event.gbutton, state, inputState);
+        }
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        if (state.shell.inputDevice == input::UiInputDevice::gamepad && *controller != nullptr && SDL_GetGamepadID(*controller) == event.gbutton.which) {
+          return handle_controller_button_up_event(event.gbutton, inputState);
+        }
+        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        {
+          const auto axis = event.gaxis.axis;
+          const bool trigger = axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+          const bool documentStick = axis == SDL_GAMEPAD_AXIS_RIGHTY && controller_document_is_open(state);
+          if (inputState == nullptr || (!trigger && !documentStick && axis != SDL_GAMEPAD_AXIS_LEFTX && axis != SDL_GAMEPAD_AXIS_LEFTY)) {
+            return input::UiCommand::none;
+          }
+          if (input::is_gamepad_ui_activity(event.gaxis.value, trigger)) {
+            select_shell_gamepad(state, inputState, controller, event.gaxis.which);
+          }
+          if (state.shell.inputDevice == input::UiInputDevice::gamepad && *controller != nullptr && SDL_GetGamepadID(*controller) == event.gaxis.which) {
+            return translate_trigger_axis(event.gaxis, &inputState->leftTriggerPressed, &inputState->rightTriggerPressed);
+          }
+          return input::UiCommand::none;
+        }
+      default:
+        return input::UiCommand::none;
+    }
+  }
 
   /**
    * @brief Route device transitions and maintain the input source used by contextual helpers.
@@ -5402,33 +5634,22 @@ namespace {
         state.shell.shouldExit = true;
         return input::UiCommand::none;
       case SDL_EVENT_GAMEPAD_ADDED:
-        handle_controller_device_added(controller, event.gdevice, inputState);
-        return input::UiCommand::none;
       case SDL_EVENT_GAMEPAD_REMOVED:
-        handle_controller_device_removed(controller, event.gdevice, inputState);
-        return input::UiCommand::none;
+      case SDL_EVENT_GAMEPAD_REMAPPED:
       case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        set_shell_input_device(state, inputState, input::UiInputDevice::gamepad);
-        return handle_controller_button_down_event(event.gbutton, state, inputState);
       case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        return handle_controller_button_up_event(event.gbutton, inputState);
       case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        if (inputState == nullptr) {
-          return input::UiCommand::none;
-        }
-
-        if (input::is_gamepad_ui_activity(event.gaxis.value, event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
-          set_shell_input_device(state, inputState, input::UiInputDevice::gamepad);
-        }
-        return translate_trigger_axis(event.gaxis, &inputState->leftTriggerPressed, &inputState->rightTriggerPressed);
+        return handle_shell_gamepad_event(state, event, controller, inputState);
 #ifdef SUNSHINE_NATIVE_CLIENT
       case SDL_EVENT_MOUSE_BUTTON_UP:
-        return handle_shell_mouse_release(state, event.button, inputState);
+        return handle_shell_mouse_release(event.button);
       case SDL_EVENT_MOUSE_WHEEL:
+        if (event.wheel.which == SDL_TOUCH_MOUSEID) {
+          return input::UiCommand::none;
+        }
         return input::direction_command(0, event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? event.wheel.integer_y : -event.wheel.integer_y);
       case SDL_EVENT_FINGER_DOWN:
         if (inputState != nullptr && inputState->touch.finger == 0) {
-          set_shell_input_device(state, inputState, input::UiInputDevice::keyboard);
           inputState->touch = {event.tfinger.fingerID, SDL_GetTicks(), event.tfinger.x, event.tfinger.y};
         }
         return input::UiCommand::none;
@@ -5461,6 +5682,7 @@ namespace {
   void process_polled_shell_events(
     app::ClientState &state,
     SDL_Gamepad **controller,
+    input::ShellGamepads &gamepads,
     ShellInputState *inputState,
     const ProcessCommand &processCommand,
     bool *skipPolledControllerNavigation,
@@ -5475,6 +5697,9 @@ namespace {
     }
 
     do {
+      if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
+        gamepads.open(event.gdevice.which);
+      }
       if (redrawRequested != nullptr && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_TEXT_INPUT || (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) || event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED)) {
         *redrawRequested = true;
       }
@@ -5600,6 +5825,7 @@ namespace {
     TTF_Font *smallFont = nullptr;  ///< Small font for secondary labels.
     int hintGlyphSize = 0;  ///< Stream controller glyph height measured for the current output.
     SDL_Gamepad *controller = nullptr;  ///< Primary open game controller, when available.
+    input::ShellGamepads gamepads;  ///< SDL references that let any connected controller drive the UI.
     CoverArtTextureCache coverArtTextureCache;  ///< Cached cover-art textures.
     AssetTextureCache assetTextureCache;  ///< Cached UI asset textures.
     ui::SaveIndicator saveIndicator;  ///< Small reusable indicator raster independent of the current renderer.
@@ -5618,6 +5844,7 @@ namespace {
     Uint32 nextHostDiscoveryTick = 0;  ///< Next scheduled host auto-discovery time.
     Uint32 nextHostProbeTick = 0;  ///< Next scheduled host probe time.
     Uint32 notificationTick = 0;  ///< Last clock sample used to advance visible notification lifetimes.
+    Uint64 nextControllerSettingsTick = 0;  ///< Next controller inventory and workflow refresh.
     std::optional<Uint64> lastSaveFrame;  ///< Indicator actually drawn by the last shell frame.
     HostSunGridAnimation hostSunAnimation;  ///< Artwork and redraw state for the visible host grid.
     ShellSaveFeedback saveFeedback;  ///< Repaints the shell while a file save is pending.
@@ -5679,6 +5906,7 @@ namespace {
       return;
     }
 
+    resources->gamepads.clear();
     close_controller(resources->controller);
     clear_cover_art_texture_cache(&resources->coverArtTextureCache);
     clear_asset_texture_cache(&resources->assetTextureCache);
@@ -5775,6 +6003,7 @@ namespace {
       close_controller(resources->controller);
       resources->controller = open_primary_controller();
     }
+    resources->gamepads.refresh();
 #ifdef NXDK
     resources->encoderSettings = XVideoGetEncoderSettings();
 #else
@@ -5837,6 +6066,10 @@ namespace {
       SDL_SetRenderViewport(resources->renderer, nullptr);
     }
     if (drawn) {
+      if (viewModel.modal.document) {
+        state.modal.documentMaxOffset = resources->keypadModalLayoutCache.document.maxOffset;
+        state.modal.documentOffset = std::min(state.modal.documentOffset, state.modal.documentMaxOffset);
+      }
       runtime->lastSaveFrame = saveFrame;
       runtime->keypadRedrawRequested = false;
       return true;
@@ -5982,8 +6215,19 @@ namespace {
     if (!streamStarted) {
       app::show_notification(state, app::NotificationKind::error, "Streaming failed", state.shell.statusMessage.empty() ? "Try starting the stream again." : state.shell.statusMessage);
     }
-    if (report.controller != nullptr) {
-      retainedController.reset(report.controller);
+    const bool retainHintDevice = state.shell.inputDevice == input::UiInputDevice::gamepad &&
+                                  retainedController && SDL_GamepadConnected(retainedController.get());
+    if (retainHintDevice) {
+      if (report.controller != nullptr) {
+        SDL_CloseGamepad(report.controller);
+      }
+    } else {
+      if (state.shell.inputDevice == input::UiInputDevice::gamepad) {
+        state.shell.inputDevice = input::UiInputDevice::none;
+      }
+      if (report.controller != nullptr) {
+        retainedController.reset(report.controller);
+      }
     }
     resources->controller = retainedController.release();
 
@@ -6043,6 +6287,7 @@ namespace {
 
     const app::ScreenId previousScreen = state.shell.activeScreen;
     app::AppUpdate update = app::handle_command(state, command);
+    input::activate_controller_action(state, update.requests.controllerAction);
     process_directory_picker_requests(state, update);
     if (!app::SCREENSHOT_DEMO_ENABLED && update.requests.quitAppRequested) {
       start_app_quit_task(state, runtime->appQuitTask);
@@ -6128,6 +6373,13 @@ namespace {
     runtime->keypadRedrawRequested = runtime->keypadRedrawRequested || state.shell.notifications.size() != notificationCount;
     runtime->notificationTick = notificationNow;
 
+    input::update_platform_gamepads();
+    if (const auto now = SDL_GetTicks(); now >= runtime->nextControllerSettingsTick) {
+      resources->gamepads.refresh();
+      runtime->keypadRedrawRequested = input::refresh_controller_settings(state) || runtime->keypadRedrawRequested;
+      runtime->nextControllerSettingsTick = now + 120;
+    }
+
     const auto processCommand = [window, &state, videoMode, resources, runtime](input::UiCommand command) {
       if (is_navigation_command(command) && uses_responsive_shell(resources->renderer)) {
         const auto size = measure_shell_render_size(resources->renderer, videoMode != nullptr ? *videoMode : VIDEO_MODE {}, resources->encoderSettings);
@@ -6143,14 +6395,18 @@ namespace {
 
     update_exit_combo_hold(state, &runtime->inputState);
     const auto previousInputDevice = state.shell.inputDevice;
+    const auto previousGamepadGlyphs = state.shell.gamepadGlyphs;
     bool skipPolledControllerNavigation = false;
-    process_polled_shell_events(state, &resources->controller, &runtime->inputState, processCommand, &skipPolledControllerNavigation, &runtime->keypadRedrawRequested);
+    process_polled_shell_events(state, &resources->controller, resources->gamepads, &runtime->inputState, processCommand, &skipPolledControllerNavigation, &runtime->keypadRedrawRequested);
     // Sunshine can remove a virtual pad after a quit completes. Other Xbox
     // ports may already be attached, so no new ADDED event will arrive for them.
     // Recover during input polling, even when an idle frame is not being drawn.
     if (input::recover_shell_controller(&resources->controller)) {
       runtime->inputState.reset_after_controller_change();
       runtime->keypadRedrawRequested = true;
+      if (state.shell.inputDevice == input::UiInputDevice::gamepad) {
+        state.shell.inputDevice = input::UiInputDevice::none;
+      }
       if (resources->controller != nullptr) {
         logging::info("input", "Recovered menu controller instance " + std::to_string(SDL_GetGamepadID(resources->controller)));
       } else {
@@ -6159,11 +6415,11 @@ namespace {
     }
     if (state.shell.inputDevice == input::UiInputDevice::keyboard) {
       processCommand(runtime->inputState.keyboardNavigation.poll(SDL_GetTicks()));
-    } else {
-      process_log_viewer_repeat_commands(state, SDL_GetTicks(), &runtime->inputState, processCommand);
+    } else if (state.shell.inputDevice == input::UiInputDevice::gamepad) {
+      process_scroll_repeat_commands(state, resources->controller, SDL_GetTicks(), &runtime->inputState, processCommand);
       process_controller_navigation(resources->controller, &runtime->inputState, skipPolledControllerNavigation, processCommand);
     }
-    if (previousInputDevice != state.shell.inputDevice) {
+    if (previousInputDevice != state.shell.inputDevice || previousGamepadGlyphs != state.shell.gamepadGlyphs) {
       runtime->keypadRedrawRequested = true;
     }
 

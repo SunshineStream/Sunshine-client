@@ -1,0 +1,19 @@
+Xbox Series Button Icons and Controls by Zacksly
+https://zacksly.itch.io/xbox-series-button-icons-and-controls
+
+PS5 Button Icons and Controls by Zacksly
+https://zacksly.itch.io/ps5-button-icons-and-controls
+
+Switch Button Icons and Controls by Zacksly
+https://zacksly.itch.io/switch-button-icons-and-controls
+
+Licensed under Creative Commons Attribution 3.0 Unported (CC BY 3.0).
+https://creativecommons.org/licenses/by/3.0/
+
+Source SVGs were obtained from LizardByte/gamepad-helper at revision
+9578e5dd39bf5f27ceb3a742c9d6d07c17a6c809:
+https://github.com/LizardByte/gamepad-helper/tree/9578e5dd39bf5f27ceb3a742c9d6d07c17a6c809/assets/img/gamepads
+
+Sunshine adapted the shapes, added color, normalized the viewports, and converted
+SVG style declarations to presentation attributes for the client renderer.
+The adapted lettering outlines are also used on other controller glyphs.
