@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -96,6 +97,7 @@ namespace {
   constexpr std::size_t CLIENT_SECRET_BYTE_COUNT = 16;
   constexpr int SOCKET_TIMEOUT_MILLISECONDS = 5000;
   constexpr int PIN_ENTRY_SOCKET_TIMEOUT_MILLISECONDS = 90000;
+  constexpr int STREAM_START_SOCKET_TIMEOUT_MILLISECONDS = 120000;
   constexpr uint16_t DEFAULT_SERVERINFO_HTTP_PORT = 47989;
   constexpr uint16_t DEFAULT_SERVERINFO_HTTPS_PORT = 47990;
   constexpr std::string_view DEFAULT_SERVERINFO_UNIQUE_ID = "0123456789ABCDEF";
@@ -233,6 +235,30 @@ namespace {
 #endif
   }
 
+  /**
+   * @brief Determine whether an interrupted or nonblocking socket operation can be retried.
+   * @param errorCode Platform socket error.
+   * @return True for transient failures that can use the same socket.
+   */
+  bool is_retryable_io_error(int errorCode) {
+#if defined(NXDK) || !defined(_WIN32)
+    return errorCode == EWOULDBLOCK || errorCode == EAGAIN || errorCode == EINTR || errorCode == EINPROGRESS || errorCode == EALREADY;
+#else
+    return errorCode == WSAEWOULDBLOCK || errorCode == WSAEINTR;
+#endif
+  }
+
+  /**
+   * @brief Publish a timeout from the cancellable socket path in the platform's socket error slot.
+   */
+  void set_socket_timeout_error() {
+#if defined(NXDK) || !defined(_WIN32)
+    errno = ETIMEDOUT;
+#else
+    WSASetLastError(WSAETIMEDOUT);
+#endif
+  }
+
   bool set_socket_non_blocking(SOCKET socketHandle, bool enabled, std::string *errorMessage) {
 #ifdef NXDK
     int nonBlockingMode = enabled ? 1 : 0;
@@ -257,6 +283,132 @@ namespace {
 
     return true;
   }
+
+  /** @brief Borrow a connected HTTP socket and interrupt its I/O when requested. */
+  class HttpSocketIo final: public network::SocketBioTransport {
+  public:
+    /**
+     * @brief Set up I/O on a connected socket owned by the HTTP request.
+     *
+     * Cancellable requests use a nonblocking socket so a partial TLS record
+     * or a stalled handshake cannot hold up cancellation inside OpenSSL.
+     * @param handle Connected socket borrowed from its caller.
+     * @param timeoutMilliseconds Inactivity limit for an individual socket read or write.
+     * @param cancelRequested Optional cancellation flag.
+     */
+    HttpSocketIo(SOCKET handle, int timeoutMilliseconds, const std::atomic<bool> *cancelRequested):
+        handle_(handle),
+        timeout_(timeoutMilliseconds),
+        cancelRequested_(cancelRequested) {
+    }
+
+    /**
+     * @brief Keep uncancellable requests blocking and enable polling for cancellable requests.
+     * @param errorMessage Receives any socket configuration failure.
+     * @return True when the socket is configured for HTTP I/O.
+     */
+    bool configure(std::string *errorMessage) const {
+      return cancelRequested_ == nullptr || set_socket_non_blocking(handle_, true, errorMessage);
+    }
+
+    /**
+     * @brief Check whether TLS can attach its platform socket BIO directly.
+     * @return True when the native BIO can perform the requested I/O.
+     */
+    bool use_native_bio() const {
+#ifdef NXDK
+      return false;  // OpenSSL's native BIO does not use the Xbox lwIP socket API.
+#else
+      return cancelRequested_ == nullptr;
+#endif
+    }
+
+    /**
+     * @brief Borrow the descriptor for use by the native OpenSSL BIO.
+     * @return The connected socket handle.
+     */
+    SOCKET handle() const {
+      return handle_;
+    }
+
+    /** @copydoc network::SocketBioTransport::read_bytes */
+    int read_bytes(char *buffer, int size) override {
+      return transfer(false, [this, buffer, size] {
+        return static_cast<int>(recv(handle_, buffer, size, 0));
+      });
+    }
+
+    /** @copydoc network::SocketBioTransport::write_bytes */
+    int write_bytes(const char *buffer, int size) override {
+      return transfer(true, [this, buffer, size] {
+        return static_cast<int>(send(handle_, buffer, size, 0));
+      });
+    }
+
+    /** @copydoc network::SocketBioTransport::retryable */
+    bool retryable() const override {
+      // Cancellable requests already retry transient errors within transfer().
+      return cancelRequested_ == nullptr && is_retryable_io_error(last_socket_error());
+    }
+
+  private:
+    /**
+     * @brief Perform a socket read or write with an optional cancellation wait.
+     * @param writing True when waiting to send data.
+     * @tparam Transfer Socket read or write callable.
+     * @param operation Socket read or write to try when ready.
+     * @return Byte count, zero on EOF, or a socket error.
+     */
+    template<typename Transfer>
+    int transfer(bool writing, Transfer operation) const {
+      if (cancelRequested_ == nullptr) {
+        return operation();
+      }
+
+      const auto deadline = std::chrono::steady_clock::now() + timeout_;
+      while (wait_for_io(writing, deadline)) {
+        const int result = operation();
+        if (result >= 0 || !is_retryable_io_error(last_socket_error())) {
+          return result;
+        }
+      }
+      return SOCKET_ERROR;
+    }
+
+    /**
+     * @brief Wait for socket readiness in intervals bounded by the cancellation and I/O deadlines.
+     * @details Convert each component of the polling interval to the platform's `timeval` field type.
+     * @param writing True when waiting to send data.
+     * @param deadline Absolute deadline for this operation.
+     * @return True when ready, or false on cancellation, timeout or socket error.
+     */
+    bool wait_for_io(bool writing, std::chrono::steady_clock::time_point deadline) const {
+      constexpr std::chrono::milliseconds CANCEL_POLL_INTERVAL {50};
+      int ready = 0;
+      while (ready == 0 && !pairing_cancel_requested(cancelRequested_)) {
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (remaining.count() <= 0) {
+          set_socket_timeout_error();
+          return false;
+        }
+
+        const auto waitMilliseconds = std::min(remaining, CANCEL_POLL_INTERVAL).count();
+        timeval wait {
+          static_cast<decltype(timeval::tv_sec)>(waitMilliseconds / 1000),
+          static_cast<decltype(timeval::tv_usec)>((waitMilliseconds % 1000) * 1000),
+        };
+        fd_set readySet;
+        FD_ZERO(&readySet);
+        FD_SET(handle_, &readySet);
+        ready = select(static_cast<int>(handle_) + 1, writing ? nullptr : &readySet, writing ? &readySet : nullptr, nullptr, &wait);
+      }
+      return ready > 0 && !pairing_cancel_requested(cancelRequested_);
+    }
+
+    SOCKET handle_;  ///< Borrowed socket for this request.
+    std::chrono::milliseconds timeout_;  ///< Read or write timeout.
+    const std::atomic<bool> *cancelRequested_;  ///< Optional flag owned by the request initiator.
+  };
 
   void set_socket_timeouts(SOCKET socketHandle, int timeoutMilliseconds) {
 #if defined(NXDK) || !defined(_WIN32)
@@ -1521,7 +1673,15 @@ namespace {
     return finalize_connected_socket(socketHandle, socketIoTimeoutMilliseconds, errorMessage);
   }
 
-  bool recv_all_plain(SOCKET socketHandle, std::string *response, std::string *errorMessage, const std::atomic<bool> *cancelRequested = nullptr) {
+  /**
+   * @brief Read and frame one plaintext HTTP response.
+   * @param io The connected socket's I/O operations.
+   * @param response Output for the raw response.
+   * @param errorMessage Optional failure details.
+   * @param cancelRequested Optional cancellation flag.
+   * @return True when the response was read successfully.
+   */
+  bool recv_all_plain(HttpSocketIo &io, std::string *response, std::string *errorMessage, const std::atomic<bool> *cancelRequested) {
     std::string received;
     std::array<char, 4096> buffer {};
     std::size_t completeLength = 0;
@@ -1531,7 +1691,7 @@ namespace {
         return append_cancelled_pairing_error(errorMessage);
       }
 
-      const int bytesRead = recv(socketHandle, buffer.data(), static_cast<int>(buffer.size()), 0);
+      const int bytesRead = io.read_bytes(buffer.data(), static_cast<int>(buffer.size()));
       if (bytesRead == 0) {
         break;
       }
@@ -1599,14 +1759,22 @@ namespace {
     return true;
   }
 
-  bool send_all_plain(SOCKET socketHandle, std::string_view request, std::string *errorMessage, const std::atomic<bool> *cancelRequested = nullptr) {
+  /**
+   * @brief Send all bytes of a plaintext HTTP request.
+   * @param io The connected socket's I/O operations.
+   * @param request Serialized HTTP request to send.
+   * @param errorMessage Optional failure details.
+   * @param cancelRequested Optional cancellation flag.
+   * @return True when every byte was sent.
+   */
+  bool send_all_plain(HttpSocketIo &io, std::string_view request, std::string *errorMessage, const std::atomic<bool> *cancelRequested) {
     std::size_t sent = 0;
     while (sent < request.size()) {
       if (pairing_cancel_requested(cancelRequested)) {
         return append_cancelled_pairing_error(errorMessage);
       }
 
-      const int bytesSent = send(socketHandle, request.data() + sent, static_cast<int>(request.size() - sent), 0);
+      const int bytesSent = io.write_bytes(request.data() + sent, static_cast<int>(request.size() - sent));
       if (bytesSent <= 0) {
         return append_error(errorMessage, "Failed to send the host pairing request (socket error " + std::to_string(last_socket_error()) + ")");
       }
@@ -1717,23 +1885,56 @@ namespace {
            "Connection: close\r\n\r\n";
   }
 
+  /**
+   * @brief Send an HTTP request and receive its plaintext response.
+   * @param io The connected socket's I/O operations.
+   * @param request Serialized HTTP request.
+   * @param rawResponse Output for the raw response.
+   * @param errorMessage Optional failure details.
+   * @param cancelRequested Optional cancellation flag.
+   * @return True when the response was read successfully.
+   */
   bool execute_plain_http_get(
-    SOCKET socketHandle,
+    HttpSocketIo &io,
     std::string_view request,
     std::string *rawResponse,
     std::string *errorMessage,
     const std::atomic<bool> *cancelRequested
   ) {
     trace_pairing_phase("http_get: sending plain request");
-    if (!send_all_plain(socketHandle, request, errorMessage, cancelRequested)) {
+    if (!send_all_plain(io, request, errorMessage, cancelRequested)) {
       return false;
     }
-    return recv_all_plain(socketHandle, rawResponse, errorMessage, cancelRequested);
+    return recv_all_plain(io, rawResponse, errorMessage, cancelRequested);
+  }
+
+  /**
+   * @brief Attach the socket to TLS, using the custom BIO when the socket must be polled for cancellation.
+   * @param ssl TLS session borrowing the socket.
+   * @param io The socket operations that must outlive the TLS session.
+   * @param errorMessage Optional failure details.
+   * @return True when TLS has an initialized socket BIO.
+   */
+  bool attach_tls_socket(SSL &ssl, HttpSocketIo &io, std::string *errorMessage) {
+#ifndef NXDK
+    if (io.use_native_bio()) {
+      return SSL_set_fd(&ssl, static_cast<int>(io.handle())) == 1 || append_openssl_error(errorMessage, "Failed to attach the host pairing socket to TLS");
+    }
+#endif
+
+    BIO *socketBio = network::make_socket_bio(io);
+    if (socketBio == nullptr) {
+      return append_openssl_error(errorMessage, "Failed to attach the host pairing socket to TLS");
+    }
+
+    // SSL_set_bio consumes one reference when the read and write BIOs are identical.
+    SSL_set_bio(&ssl, socketBio, socketBio);
+    return true;
   }
 
   /**
    * @brief Send an HTTPS request after completing TLS and verifying the peer.
-   * @param socketHandle Connected socket.
+   * @param io The connected socket's I/O operations.
    * @param request Serialized HTTP request.
    * @param authentication TLS credentials and expected certificate.
    * @param peerFingerprint Optional output for the presented certificate fingerprint.
@@ -1743,7 +1944,7 @@ namespace {
    * @return True when the response was read successfully.
    */
   bool execute_tls_http_get(
-    SOCKET socketHandle,
+    HttpSocketIo &io,
     std::string_view request,
     const TlsAuthentication &authentication,
     std::string *peerFingerprint,
@@ -1773,58 +1974,14 @@ namespace {
       return append_cancelled_pairing_error(errorMessage);
     }
 
-#ifdef NXDK
-    /** @brief Borrow an lwIP socket for the lifetime of an OpenSSL pairing session. */
-    class LwipSocketTransport final: public network::SocketBioTransport {
-    public:
-      /**
-       * @brief Retain the descriptor of an open lwIP socket.
-       * @param socket Caller-owned socket descriptor.
-       */
-      explicit LwipSocketTransport(SOCKET socket):
-          socket_(socket) {}
-
-      /** @copydoc network::SocketBioTransport::read_bytes */
-      int read_bytes(char *buffer, int size) override {
-        return static_cast<int>(lwip_recv(socket_, buffer, static_cast<std::size_t>(size), 0));
-      }
-
-      /** @copydoc network::SocketBioTransport::write_bytes */
-      int write_bytes(const char *buffer, int size) override {
-        return static_cast<int>(lwip_send(socket_, buffer, static_cast<std::size_t>(size), 0));
-      }
-
-      /** @copydoc network::SocketBioTransport::retryable */
-      bool retryable() const override {
-        const int error = errno;
-        return error == EWOULDBLOCK || error == EAGAIN || error == EINTR || error == EINPROGRESS || error == EALREADY;
-      }
-
-    private:
-      SOCKET socket_;  ///< Descriptor borrowed from the caller.
-    };
-
-    LwipSocketTransport transport(socketHandle);
-#endif
     std::unique_ptr<SSL, SslDeleter> ssl(SSL_new(context.get()));
     if (ssl == nullptr) {
       return append_openssl_error(errorMessage, "Failed to create the TLS session for host pairing");
     }
 
-#ifdef NXDK
-    std::unique_ptr<BIO, BioDeleter> socketBio(network::make_socket_bio(transport));
-    if (socketBio == nullptr) {
-      return append_openssl_error(errorMessage, "Failed to attach the host pairing socket to TLS");
+    if (!attach_tls_socket(*ssl, io, errorMessage)) {
+      return false;
     }
-
-    // SSL_set_bio consumes one reference when the read and write BIOs are identical.
-    SSL_set_bio(ssl.get(), socketBio.get(), socketBio.get());
-    socketBio.release();
-#else
-    if (SSL_set_fd(ssl.get(), static_cast<int>(socketHandle)) != 1) {
-      return append_openssl_error(errorMessage, "Failed to attach the host pairing socket to TLS");
-    }
-#endif
 
     ERR_clear_error();
     trace_pairing_phase("http_get: SSL_connect");
@@ -1894,7 +2051,12 @@ namespace {
         socketIoTimeoutMilliseconds,
       };
       network::testing::HostPairingHttpTestResponse testResponse {};
-      if (std::string testError; !testHandler(testRequest, &testResponse, &testError, cancelRequested)) {
+      std::string testError;
+      const bool success = testHandler(testRequest, &testResponse, &testError, cancelRequested);
+      if (pairing_cancel_requested(cancelRequested)) {
+        return append_cancelled_pairing_error(errorMessage);
+      }
+      if (!success) {
         return append_error(errorMessage, testError.empty() ? "The scripted host pairing request failed" : testError);
       }
 
@@ -1917,22 +2079,23 @@ namespace {
     if (!connect_socket(address, port, &socketGuard, socketIoTimeoutMilliseconds, errorMessage, cancelRequested)) {
       return false;
     }
+    HttpSocketIo io(socketGuard.handle(), socketIoTimeoutMilliseconds, cancelRequested);
+    if (!io.configure(errorMessage)) {
+      return false;
+    }
 
     const std::string request = build_http_get_request(address, port, pathAndQuery);
 
     std::string rawResponse;
-    if (!useTls) {
-      if (!execute_plain_http_get(socketGuard.handle(), request, &rawResponse, errorMessage, cancelRequested)) {
-        return false;
-      }
-    } else {
-      if (!execute_tls_http_get(socketGuard.handle(), request, {tlsClientIdentity, expectedTlsCertificatePem}, response == nullptr ? nullptr : &response->serverCertificateFingerprint, &rawResponse, errorMessage, cancelRequested)) {
-        return false;
-      }
+    auto *const peerFingerprint = response == nullptr ? nullptr : &response->serverCertificateFingerprint;
+    const bool received = useTls ? execute_tls_http_get(io, request, {tlsClientIdentity, expectedTlsCertificatePem}, peerFingerprint, &rawResponse, errorMessage, cancelRequested) :
+                                   execute_plain_http_get(io, request, &rawResponse, errorMessage, cancelRequested);
+    if (pairing_cancel_requested(cancelRequested)) {
+      return append_cancelled_pairing_error(errorMessage);
     }
 
     trace_pairing_phase("http_get: parsing HTTP response");
-    return parse_http_response(rawResponse, response, errorMessage);
+    return received && parse_http_response(rawResponse, response, errorMessage);
   }
 
   const EVP_MD *pairing_digest() {
@@ -2596,14 +2759,18 @@ namespace network {
     const PairingIdentity *clientIdentity,
     HostPairingServerInfo *serverInfo,
     std::string *errorMessage,
-    std::string_view serverCertificateFingerprint
+    std::string_view serverCertificateFingerprint,
+    const std::atomic<bool> *cancelRequested
   ) {
     HostPairingServerInfo httpInfo {};
-    if (!query_server_info_internal(address, preferredHttpPort, resolve_client_unique_id(clientIdentity), nullptr, &httpInfo, errorMessage)) {
+    if (!query_server_info_internal(address, preferredHttpPort, resolve_client_unique_id(clientIdentity), nullptr, &httpInfo, errorMessage, cancelRequested)) {
       return false;
     }
 
     const auto use_legacy_response = [&](std::string error) {
+      if (pairing_cancel_requested(cancelRequested)) {
+        return append_cancelled_pairing_error(errorMessage);
+      }
       if (!serverCertificateFingerprint.empty()) {
         return append_error(errorMessage, std::move(error));
       }
@@ -2617,7 +2784,7 @@ namespace network {
     }
 
     HttpResponse authorizationResponse {};
-    if (std::string authorizationError; !http_get(address, httpInfo.httpsPort, build_serverinfo_path(resolve_client_unique_id(clientIdentity)), true, clientIdentity, serverCertificateFingerprint, &authorizationResponse, &authorizationError)) {
+    if (std::string authorizationError; !http_get(address, httpInfo.httpsPort, build_serverinfo_path(resolve_client_unique_id(clientIdentity)), true, clientIdentity, serverCertificateFingerprint, &authorizationResponse, &authorizationError, cancelRequested)) {
       return use_legacy_response(std::move(authorizationError));
     }
 
@@ -2775,7 +2942,7 @@ namespace network {
     const StreamLaunchConfiguration &configuration,
     StreamLaunchResult *result,
     std::string *errorMessage,
-    std::string_view serverCertificateFingerprint
+    const StreamLaunchRequestOptions &options
   ) {
     if (address.empty()) {
       return append_error(errorMessage, "The stream launch request requires a valid host address");
@@ -2794,7 +2961,7 @@ namespace network {
     }
 
     HostPairingServerInfo serverInfo {};
-    if (!query_server_info(address, preferredHttpPort, &clientIdentity, &serverInfo, errorMessage, serverCertificateFingerprint)) {
+    if (!query_server_info(address, preferredHttpPort, &clientIdentity, &serverInfo, errorMessage, options.serverCertificateFingerprint, options.cancelRequested)) {
       return false;
     }
     if (!serverInfo.paired) {
@@ -2809,7 +2976,8 @@ namespace network {
     const std::string requestAddress = resolve_reachable_address(address, serverInfo);
     serverInfo.activeAddress = requestAddress;
     HttpResponse response {};
-    if (!http_get(requestAddress, serverInfo.httpsPort, pathAndQuery, true, &clientIdentity, serverCertificateFingerprint, &response, errorMessage)) {
+    // Like Moonlight Qt, give both /launch and /resume time for host preparation, including encoder probing.
+    if (!http_get(requestAddress, serverInfo.httpsPort, pathAndQuery, true, &clientIdentity, options.serverCertificateFingerprint, &response, errorMessage, options.cancelRequested, STREAM_START_SOCKET_TIMEOUT_MILLISECONDS)) {
       return false;
     }
 

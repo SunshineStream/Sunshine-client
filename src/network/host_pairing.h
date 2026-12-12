@@ -94,6 +94,12 @@ namespace network {
     std::string remoteInputAesIvHex;  ///< Hex-encoded 16-byte remote-input AES IV.
   };
 
+  /** @brief Controls authentication and cancellation for a host stream start. */
+  struct StreamLaunchRequestOptions {
+    std::string_view serverCertificateFingerprint;  ///< Saved SHA-256 pin, or empty for an older pairing.
+    const std::atomic<bool> *cancelRequested = nullptr;  ///< Optional flag checked throughout the host request sequence.
+  };
+
   /**
    * @brief Parsed result of a successful `/launch` or `/resume` request.
    */
@@ -186,6 +192,7 @@ namespace network {
    * @param serverInfo Output structure populated with parsed status data.
    * @param errorMessage Optional output for request or parse failures.
    * @param serverCertificateFingerprint Saved SHA-256 pin, or empty for an older pairing.
+   * @param cancelRequested Optional flag checked while querying host status.
    * @return true when host status was retrieved successfully.
    */
   bool query_server_info(
@@ -194,7 +201,8 @@ namespace network {
     const PairingIdentity *clientIdentity,
     HostPairingServerInfo *serverInfo,
     std::string *errorMessage = nullptr,
-    std::string_view serverCertificateFingerprint = {}
+    std::string_view serverCertificateFingerprint = {},
+    const std::atomic<bool> *cancelRequested = nullptr
   );
 
   /**
@@ -252,7 +260,8 @@ namespace network {
    *
    * The helper first refreshes `/serverinfo` using the supplied paired client
    * identity, then resumes the running session when the requested app is
-   * already active or launches a new session otherwise.
+   * already active or launches a new session otherwise. Launch and resume use
+   * longer socket I/O timeouts to allow the host to prepare the stream.
    *
    * @param address Host address to query.
    * @param preferredHttpPort Preferred HTTP port override.
@@ -260,7 +269,7 @@ namespace network {
    * @param configuration Stream launch parameters including app ID and remote-input keys.
    * @param result Output populated with launch metadata required by moonlight-common-c.
    * @param errorMessage Optional output for request or parse failures.
-   * @param serverCertificateFingerprint Saved SHA-256 pin, or empty for an older pairing.
+   * @param options Optional peer certificate pin and request cancellation flag.
    * @return true when the host accepted the launch or resume request.
    */
   bool launch_or_resume_stream(
@@ -270,7 +279,7 @@ namespace network {
     const StreamLaunchConfiguration &configuration,
     StreamLaunchResult *result,
     std::string *errorMessage = nullptr,
-    std::string_view serverCertificateFingerprint = {}
+    const StreamLaunchRequestOptions &options = {}
   );
 
   /**

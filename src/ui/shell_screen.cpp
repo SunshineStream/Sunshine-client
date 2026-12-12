@@ -6217,6 +6217,10 @@ namespace {
 #if defined(__ANDROID__) || defined(SUNSHINE_IOS)
     ui::set_mobile_streaming_orientation(window, false);
 #endif
+    if (report.quitRequested) {
+      state.shell.shouldExit = true;
+      return false;
+    }
     state.shell.statusMessage = std::move(report.message);
     if (!streamStarted) {
       app::show_notification(state, app::NotificationKind::error, "Streaming failed", state.shell.statusMessage.empty() ? "Try starting the stream again." : state.shell.statusMessage);
