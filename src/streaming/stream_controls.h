@@ -7,8 +7,10 @@
 // standard includes
 #include <array>
 #include <cstddef>
+#include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +23,7 @@
 
 // local includes
 #include "src/app/screenshot_library.h"
+#include "src/input/steam_controller.h"
 #include "src/input/stream_exit.h"
 #include "src/input/stream_input.h"
 #include "src/input/stream_menu.h"
@@ -131,6 +134,12 @@ namespace streaming {
      */
     void rumble(unsigned int slot, std::uint16_t first, std::uint16_t second, bool triggers);
     /**
+     * @brief Queue an addressable effect from the transport callback thread.
+     * @param slot Host controller number.
+     * @param effect Haptic effect received by the callback.
+     */
+    void queue_controller_haptics(unsigned int slot, const LI_CONTROLLER_HAPTIC_EFFECT &effect);
+    /**
      * @brief Start or stop motion reports for one host controller.
      * @param slot Host controller number.
      * @param motionType Protocol motion sensor selector.
@@ -177,9 +186,20 @@ namespace streaming {
       input::StreamExitChord chord;  ///< Event-order chord detection.
       input::ControllerState sample {};  ///< Latest sampled state.
       bool chordDown = false;  ///< Chord edge latch.
+      bool steamHidapi = false;  ///< Device exposes the Triton HIDAPI button layout and effects.
       std::array<std::uint16_t, 2> motionRate {};  ///< Accelerometer and gyro rates requested by the host.
       std::array<Uint64, 2> lastMotionTimestamp {};  ///< Last event timestamp forwarded per sensor.
     };
+
+    /** @brief Haptic report bound to the device assigned when feedback arrived. */
+    struct PendingHaptic {
+      unsigned int slot;  ///< Host controller number.
+      SDL_JoystickID device;  ///< SDL instance that owned the slot.
+      input::SteamHapticReport report;  ///< Encoded controller output report.
+    };
+
+    /** @brief Apply queued effects for still-connected devices on the event thread. */
+    void apply_controller_haptics();
 
     /**
      * @brief Forward controller touch, sensor and battery events for an active stream.
@@ -328,10 +348,11 @@ namespace streaming {
        */
       void keyboard_trigger(const SDL_GamepadAxisEvent &axis) const;
       /**
-       * @brief Recognize the original Xbox raw-button shortcut.
+       * @brief Recognize the original Xbox raw-button shortcut and forward Triton inputs.
        * @param button Queued joystick button transition.
+       * @param active True once the transport is ready for input.
        */
-      void joystick_button(const SDL_JoyButtonEvent &button) const;
+      void joystick_button(const SDL_JoyButtonEvent &button, bool active) const;
       /**
        * @brief Route controller transitions before local menu activation.
        * @param button Queued controller button transition.
@@ -446,6 +467,9 @@ namespace streaming {
 
     EventHandler events_ {*this};  ///< Input processing bound to this session's stable lifetime.
     std::array<Device, input::MAX_STREAM_CONTROLLERS> devices_ {};  ///< Stable local controller slots.
+    std::mutex hapticMutex_;  ///< Protects feedback and slot assignments shared with the transport thread.
+    std::array<SDL_JoystickID, input::MAX_STREAM_CONTROLLERS> hapticDevices_ {};  ///< Capable device per host slot, or zero.
+    std::deque<PendingHaptic> pendingHaptics_;  ///< Ordered addressable effects awaiting the event thread.
     input::StreamInput router_;  ///< Ordered event-thread host input.
     input::StreamMenu menu_;  ///< Local menu state.
     bool focused_ = true;  ///< Window focus state.

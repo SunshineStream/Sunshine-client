@@ -1,0 +1,230 @@
+From 9801e09b2174cd45845c761c4a799bbd73eafd64 Mon Sep 17 00:00:00 2001
+From: ReenigneArcher <42013603+ReenigneArcher@users.noreply.github.com>
+Subject: [PATCH] Add Steam Controller trigger click and haptics protocol
+
+Backport moonlight-stream/moonlight-common-c#156 onto b4ee1cea.
+Drop truncated haptic messages before invoking the client callback.
+
+diff --git a/src/ControlStream.c b/src/ControlStream.c
+--- a/src/ControlStream.c
++++ b/src/ControlStream.c
+@@ -94,6 +94,10 @@
+             uint8_t left[DS_EFFECT_PAYLOAD_SIZE];
+             uint8_t right[DS_EFFECT_PAYLOAD_SIZE];
+         } dsAdaptiveTrigger;
++        struct {
++            uint16_t controllerNumber;
++            LI_CONTROLLER_HAPTIC_EFFECT effect;
++        } controllerHaptics;
+     } data;
+     LINKED_BLOCKING_QUEUE_ENTRY entry;
+ } QUEUED_ASYNC_CALLBACK, *PQUEUED_ASYNC_CALLBACK;
+@@ -155,6 +159,7 @@
+ #define IDX_SET_MOTION_EVENT 10
+ #define IDX_SET_RGB_LED 11
+ #define IDX_DS_ADAPTIVE_TRIGGERS 12
++#define IDX_SET_CONTROLLER_HAPTICS 13
+
+ #define CONTROL_STREAM_TIMEOUT_SEC 10
+ #define CONTROL_STREAM_LINGER_TIMEOUT_SEC 2
+@@ -173,6 +178,7 @@
+     -1,     // Set motion event (unused)
+     -1,     // Set RGB LED (unused)
+     -1,     // Set Adaptive Triggers (unused)
++    -1,     // Set controller haptics (unused)
+ };
+ static const short packetTypesGen4[] = {
+     0x0606, // Request IDR frame
+@@ -188,6 +194,7 @@
+     -1,     // Set motion event (unused)
+     -1,     // Set RGB LED (unused)
+     -1,     // Set Adaptive Triggers (unused)
++    -1,     // Set controller haptics (unused)
+ };
+ static const short packetTypesGen5[] = {
+     0x0305, // Start A
+@@ -203,6 +210,7 @@
+     -1,     // Set motion event (unused)
+     -1,     // Set RGB LED (unused)
+     -1,     // Set Adaptive Triggers (unused)
++    -1,     // Set controller haptics (unused)
+ };
+ static const short packetTypesGen7[] = {
+     0x0305, // Start A
+@@ -218,6 +226,7 @@
+     -1,     // Set motion event (unused)
+     -1,     // Set RGB LED (unused)
+     -1,     // Set Adaptive Triggers (unused)
++    -1,     // Set controller haptics (unused)
+ };
+ static const short packetTypesGen7Enc[] = {
+     0x0302, // Request IDR frame
+@@ -233,6 +242,7 @@
+     0x5501, // Set motion event (Sunshine protocol extension)
+     0x5502, // Set RGB LED (Sunshine protocol extension)
+     0x5503, // Set Adaptive Triggers (Sunshine protocol extension)
++    0x5505, // Set controller haptics (Sunshine protocol extension)
+ };
+
+ static const char requestIdrFrameGen3[] = { 0, 0 };
+@@ -1199,6 +1209,10 @@
+                                                   queuedCb->data.dsAdaptiveTrigger.left,
+                                                   queuedCb->data.dsAdaptiveTrigger.right);
+             break;
++        case IDX_SET_CONTROLLER_HAPTICS:
++            ListenerCallbacks.setControllerHaptics(queuedCb->data.controllerHaptics.controllerNumber,
++                                                   &queuedCb->data.controllerHaptics.effect);
++            break;
+         default:
+             // Unhandled packet type from queueAsyncCallback()
+             LC_ASSERT(false);
+@@ -1215,7 +1229,8 @@
+            packetType == packetTypes[IDX_SET_MOTION_EVENT] ||
+            packetType == packetTypes[IDX_SET_RGB_LED] ||
+            packetType == packetTypes[IDX_HDR_INFO] ||
+-           packetType == packetTypes[IDX_DS_ADAPTIVE_TRIGGERS];
++           packetType == packetTypes[IDX_DS_ADAPTIVE_TRIGGERS] ||
++           packetType == packetTypes[IDX_SET_CONTROLLER_HAPTICS];
+ }
+
+ static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLength) {
+@@ -1275,6 +1290,31 @@
+         BbGetBytes(&bb, queuedCb->data.dsAdaptiveTrigger.left, DS_EFFECT_PAYLOAD_SIZE);
+         BbGetBytes(&bb, queuedCb->data.dsAdaptiveTrigger.right, DS_EFFECT_PAYLOAD_SIZE);
+         queuedCb->typeIndex = IDX_DS_ADAPTIVE_TRIGGERS;
++    }
++    else if (ctlHdr->type == packetTypes[IDX_SET_CONTROLLER_HAPTICS]) {
++        uint8_t gainDb;
++        uint32_t durationUs;
++
++        if (!BbGet16(&bb, &queuedCb->data.controllerHaptics.controllerNumber) ||
++            !BbGet8(&bb, &queuedCb->data.controllerHaptics.effect.target) ||
++            !BbGet8(&bb, &queuedCb->data.controllerHaptics.effect.kind) ||
++            !BbGet8(&bb, &gainDb) ||
++            !BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.intensity) ||
++            !BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.frequencyHz) ||
++            !BbGet32(&bb, &durationUs) ||
++            !BbGet32(&bb, &queuedCb->data.controllerHaptics.effect.intervalUs) ||
++            !BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.repeatCount) ||
++            !BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.lfoFrequencyHz) ||
++            !BbGet8(&bb, &queuedCb->data.controllerHaptics.effect.lfoDepthPercent) ||
++            !BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.startFrequencyHz) ||
++            !BbGet16(&bb, &queuedCb->data.controllerHaptics.effect.endFrequencyHz) ||
++            !BbGet8(&bb, &queuedCb->data.controllerHaptics.effect.scriptId)) {
++            free(queuedCb);
++            return;
++        }
++        queuedCb->data.controllerHaptics.effect.gainDb = (int8_t)gainDb;
++        queuedCb->data.controllerHaptics.effect.durationUs = (int32_t)durationUs;
++        queuedCb->typeIndex = IDX_SET_CONTROLLER_HAPTICS;
+     }
+     else {
+         // Unhandled packet type from needsAsyncCallback()
+diff --git a/src/FakeCallbacks.c b/src/FakeCallbacks.c
+--- a/src/FakeCallbacks.c
++++ b/src/FakeCallbacks.c
+@@ -41,6 +41,7 @@
+ static void fakeClSetMotionEventState(uint16_t controllerNumber, uint8_t motionType, uint16_t reportRateHz) {}
+ static void fakeClSetAdaptiveTriggers(uint16_t controllerNumber, uint8_t eventFlags, uint8_t typeLeft, uint8_t typeRight, uint8_t *left, uint8_t *right) {};
+ static void fakeClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t b) {}
++static void fakeClSetControllerHaptics(uint16_t controllerNumber, const LI_CONTROLLER_HAPTIC_EFFECT* effect) {}
+
+ static CONNECTION_LISTENER_CALLBACKS fakeClCallbacks = {
+     .stageStarting = fakeClStageStarting,
+@@ -56,6 +57,7 @@
+     .setMotionEventState = fakeClSetMotionEventState,
+     .setControllerLED = fakeClSetControllerLED,
+     .setAdaptiveTriggers = fakeClSetAdaptiveTriggers,
++    .setControllerHaptics = fakeClSetControllerHaptics,
+ };
+
+ void fixupMissingCallbacks(PDECODER_RENDERER_CALLBACKS* drCallbacks, PAUDIO_RENDERER_CALLBACKS* arCallbacks,
+@@ -146,5 +148,8 @@
+         if ((*clCallbacks)->setAdaptiveTriggers == NULL) {
+             (*clCallbacks)->setAdaptiveTriggers = fakeClSetAdaptiveTriggers;
+         }
++        if ((*clCallbacks)->setControllerHaptics == NULL) {
++            (*clCallbacks)->setControllerHaptics = fakeClSetControllerHaptics;
++        }
+     }
+ }
+diff --git a/src/Limelight.h b/src/Limelight.h
+--- a/src/Limelight.h
++++ b/src/Limelight.h
+@@ -491,6 +491,46 @@
+ // This callback is invoked to set a controller's RGB LED (if present).
+ typedef void(*ConnListenerSetControllerLED)(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t b);
+
++// Addressable controller haptic targets used by LI_CONTROLLER_HAPTIC_EFFECT.
++#define LI_HAPTIC_TARGET_NONE  0x00
++#define LI_HAPTIC_TARGET_LEFT  0x01
++#define LI_HAPTIC_TARGET_RIGHT 0x02
++#define LI_HAPTIC_TARGET_BOTH  0x03
++
++// Addressable controller haptic effect kinds used by LI_CONTROLLER_HAPTIC_EFFECT.
++#define LI_HAPTIC_EFFECT_OFF               0x00
++#define LI_HAPTIC_EFFECT_TICK              0x01
++#define LI_HAPTIC_EFFECT_CLICK             0x02
++#define LI_HAPTIC_EFFECT_TONE              0x03
++#define LI_HAPTIC_EFFECT_RUMBLE            0x04
++#define LI_HAPTIC_EFFECT_NOISE             0x05
++#define LI_HAPTIC_EFFECT_SCRIPT            0x06
++#define LI_HAPTIC_EFFECT_LOGARITHMIC_SWEEP 0x07
++#define LI_HAPTIC_EFFECT_PULSE             0x08
++
++// Profile-neutral addressable haptic effect parameters. Fields that are not
++// applicable to the selected effect kind are zero.
++typedef struct _LI_CONTROLLER_HAPTIC_EFFECT {
++    uint8_t target;
++    uint8_t kind;
++    int8_t gainDb;
++    uint16_t intensity;
++    uint16_t frequencyHz;
++    int32_t durationUs;
++    uint32_t intervalUs;
++    uint16_t repeatCount;
++    uint16_t lfoFrequencyHz;
++    uint8_t lfoDepthPercent;
++    uint16_t startFrequencyHz;
++    uint16_t endFrequencyHz;
++    uint8_t scriptId;
++} LI_CONTROLLER_HAPTIC_EFFECT, *PLI_CONTROLLER_HAPTIC_EFFECT;
++
++// This callback is invoked to play an addressable haptic effect on a
++// controller. Clients should preserve the target when the controller has
++// independently addressable left and right actuators.
++typedef void(*ConnListenerSetControllerHaptics)(uint16_t controllerNumber, const LI_CONTROLLER_HAPTIC_EFFECT* effect);
++
+ typedef struct _CONNECTION_LISTENER_CALLBACKS {
+     ConnListenerStageStarting stageStarting;
+     ConnListenerStageComplete stageComplete;
+@@ -505,6 +545,7 @@
+     ConnListenerSetMotionEventState setMotionEventState;
+     ConnListenerSetControllerLED setControllerLED;
+     ConnListenerSetAdaptiveTriggers setAdaptiveTriggers;
++    ConnListenerSetControllerHaptics setControllerHaptics;
+ } CONNECTION_LISTENER_CALLBACKS, *PCONNECTION_LISTENER_CALLBACKS;
+
+ // Use this function to zero the connection callbacks when allocated on the stack or heap
+@@ -752,6 +793,14 @@
+ #define PADDLE4_FLAG  0x080000
+ #define TOUCHPAD_FLAG 0x100000 // Touchpad buttons on Sony controllers
+ #define MISC_FLAG     0x200000 // Share/Mic/Capture/Mute buttons on various controllers
++#define STEAM_LEFT_TOUCHPAD_FLAG TOUCHPAD_FLAG // Left trackpad click on the Steam Controller (2nd generation)
++#define STEAM_RIGHT_TOUCHPAD_FLAG 0x400000 // Right trackpad click on the Steam Controller (2nd generation)
++#define STEAM_LEFT_TRIGGER_CLICK_FLAG 0x800000 // Left trigger full-pull click on the Steam Controller (2nd generation)
++#define STEAM_RIGHT_TRIGGER_CLICK_FLAG 0x1000000 // Right trigger full-pull click on the Steam Controller (2nd generation)
++#define STEAM_LEFT_STICK_TOUCH_FLAG 0x2000000 // Left thumbstick capacitive touch on the Steam Controller (2nd generation)
++#define STEAM_RIGHT_STICK_TOUCH_FLAG 0x4000000 // Right thumbstick capacitive touch on the Steam Controller (2nd generation)
++#define STEAM_LEFT_GRIP_TOUCH_FLAG 0x8000000 // Left grip capacitive touch on the Steam Controller (2nd generation)
++#define STEAM_RIGHT_GRIP_TOUCH_FLAG 0x10000000 // Right grip capacitive touch on the Steam Controller (2nd generation)
+
+ // This function queues a controller event to be sent to the remote server. It will
+ // be seen by the computer as the first controller.
+@@ -800,5 +849,6 @@
+ #define LI_CCAP_BATTERY_STATE   0x40 // Reports battery state via LiSendControllerBatteryEvent()
+ #define LI_CCAP_RGB_LED         0x80 // Can set RGB LED state via ConnListenerSetControllerLED()
+ #define LI_CCAP_DUAL_TOUCHPAD  0x100 // Reports touchpad events from 2 separate touchpads
++#define LI_CCAP_HAPTICS        0x200 // Can play addressable effects via ConnListenerSetControllerHaptics()
+ int LiSendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepadMask, uint8_t type,
+                                  uint32_t supportedButtonFlags, uint16_t capabilities);

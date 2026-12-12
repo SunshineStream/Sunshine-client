@@ -132,14 +132,22 @@ sunshine_declare_source_package(tomlplusplus
 )
 
 # moonlight-common-c
-# renovate: datasource=git-refs depName=moonlight-stream/moonlight-common-c
-# ref=master
+# Backport moonlight-stream/moonlight-common-c#156 to the revision used by all client targets.
 set(MOONLIGHT_COMMON_C_COMMIT b4ee1cea3d19e13c0b37c26585e6b1ee174effcb)
+set(MOONLIGHT_COMMON_C_PATCH
+        "${CMAKE_CURRENT_LIST_DIR}/cmake/patches/moonlight-common-c-steam-controller.patch")
+_sunshine_patched_source_dir(MOONLIGHT_COMMON_C_SOURCE_DIR moonlight-common-c
+        "${MOONLIGHT_COMMON_C_COMMIT}" "${MOONLIGHT_COMMON_C_PATCH}")
 CPMDeclarePackage(moonlight-common-c
         NAME moonlight-common-c
         GIT_REPOSITORY https://github.com/moonlight-stream/moonlight-common-c.git
         GIT_TAG ${MOONLIGHT_COMMON_C_COMMIT}
+        GIT_CONFIG core.autocrlf=false
         GIT_SUBMODULES enet nanors
+        SOURCE_DIR "${MOONLIGHT_COMMON_C_SOURCE_DIR}"
+        PATCHES "${MOONLIGHT_COMMON_C_PATCH}"
+        NO_CACHE YES
+        UPDATE_DISCONNECTED YES
         EXCLUDE_FROM_ALL YES
         OPTIONS "BUILD_SHARED_LIBS OFF"
 )

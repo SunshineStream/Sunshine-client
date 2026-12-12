@@ -173,6 +173,7 @@ namespace {
     std::atomic<bool> stopRequested = false;
     std::array<std::atomic<std::uint64_t>, 4> rumble {};  ///< Latest motor levels per host slot, with a pending marker.
     std::array<std::atomic<std::uint64_t>, 4> triggerRumble {};  ///< Latest trigger motor levels per host slot.
+    streaming::StreamControls *controller = nullptr;  ///< Session-owned haptic queue receiving transport feedback.
     std::array<std::array<std::atomic<std::uint32_t>, 2>, 4> motion {};  ///< Pending sensor rates per host slot.
     std::array<std::atomic<std::uint32_t>, 4> leds {};  ///< Pending controller colors per host slot.
     StreamProtocolLogBuffer protocolLog;  ///< Recent protocol messages reported by Moonlight callbacks.
@@ -1006,6 +1007,17 @@ namespace {
     if (StreamConnectionState *state = active_connection_state(); state != nullptr && slot < state->rumble.size()) {
       auto &pending = Triggers ? state->triggerRumble : state->rumble;
       pending[slot].store((1ULL << 32) | (static_cast<std::uint64_t>(first) << 16) | second);
+    }
+  }
+
+  /**
+   * @brief Transfer an addressable haptic effect from the transport to the input pump.
+   * @param slot Host controller number.
+   * @param effect Effect valid for the duration of this callback.
+   */
+  void on_controller_haptics(std::uint16_t slot, const LI_CONTROLLER_HAPTIC_EFFECT *effect) {
+    if (auto *state = active_connection_state(); state != nullptr && state->controller != nullptr && effect != nullptr) {
+      state->controller->queue_controller_haptics(slot, *effect);
     }
   }
 
@@ -1901,6 +1913,7 @@ namespace streaming {
     }
 
     StreamConnectionState connectionState {};
+    connectionState.controller = &resources.controller;
     StreamStartContext startContext {};
     startContext.connectionState = &connectionState;
     startContext.mediaBackend = &resources.mediaBackend;
@@ -1941,6 +1954,7 @@ namespace streaming {
     listener.stageStarting = on_stage_starting;
     listener.rumble = on_controller_rumble<false>;
     listener.rumbleTriggers = on_controller_rumble<true>;
+    listener.setControllerHaptics = on_controller_haptics;
     listener.setMotionEventState = on_controller_motion;
     listener.setControllerLED = on_controller_led;
     listener.stageComplete = on_stage_complete;

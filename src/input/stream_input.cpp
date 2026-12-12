@@ -14,6 +14,9 @@
 // lib includes
 #include <Limelight.h>
 
+// local includes
+#include "src/input/steam_controller.h"
+
 namespace {
   constexpr int VIRTUAL_MOUSE_SOURCE = -2;  ///< Reserved source for controller pointer buttons.
 
@@ -133,8 +136,8 @@ namespace input {
         continue;
       }
       slot.sampled = state;
-      // Local buttons must be released, and sticks centered, before gameplay resumes.
-      const bool neutral = state.buttonFlags == 0 && state.leftTrigger == 0 && state.rightTrigger == 0 && std::abs(static_cast<int>(state.leftStickX)) < 7000 && std::abs(static_cast<int>(state.leftStickY)) < 7000 && std::abs(static_cast<int>(state.rightStickX)) < 7000 && std::abs(static_cast<int>(state.rightStickY)) < 7000;
+      // The player can keep holding the grips while releasing buttons to resume gameplay.
+      const bool neutral = (state.buttonFlags & ~STEAM_CAPACITIVE_BUTTONS) == 0 && state.leftTrigger == 0 && state.rightTrigger == 0 && std::abs(static_cast<int>(state.leftStickX)) < 7000 && std::abs(static_cast<int>(state.leftStickY)) < 7000 && std::abs(static_cast<int>(state.rightStickX)) < 7000 && std::abs(static_cast<int>(state.rightStickY)) < 7000;
       if (captured_) {
         slot.blocked = true;
       } else if (neutral) {

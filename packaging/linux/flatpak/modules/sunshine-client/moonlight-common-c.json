@@ -1,20 +1,13 @@
 [
   {
     "type": "git",
-    "x-renovate": {
-      "datasource": "git-refs",
-      "depName": "moonlight-stream/moonlight-common-c",
-      "versioning": "exact",
-      "ref": "master"
-    },
     "url": "https://github.com/moonlight-stream/moonlight-common-c.git",
     "commit": "b4ee1cea3d19e13c0b37c26585e6b1ee174effcb",
-    "dest": "deps/moonlight-common-c",
-    "x-checker-data": {
-      "type": "json",
-      "url": "https://api.github.com/repos/moonlight-stream/moonlight-common-c/commits/master",
-      "commit-query": ".sha",
-      "timestamp-query": ".commit.committer.date"
-    }
+    "dest": "deps/moonlight-common-c"
+  },
+  {
+    "type": "patch",
+    "path": "modules/sunshine-client/moonlight-common-c-steam-controller.patch",
+    "dest": "deps/moonlight-common-c"
   }
 ]
