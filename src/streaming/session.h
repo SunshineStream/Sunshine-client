@@ -34,6 +34,7 @@ namespace streaming {
     SDL_Gamepad *controller = nullptr;  ///< Owned controller reference to keep or close on return, or nullptr.
     std::string message;  ///< Final session status or reason startup failed.
     std::vector<std::string> summaryLines;  ///< Outcome and statistics for the app picker's summary dialog.
+    bool quitRequested = false;  ///< The window closed while the client was waiting for the host to start the stream.
   };
 
   /**

@@ -209,6 +209,7 @@ namespace {
     const network::StreamLaunchConfiguration &configuration;  ///< Requested mode, audio and input keys.
     network::StreamLaunchResult result {};  ///< Host response used to initialize transport.
     std::string error {};  ///< Failure details from the worker.
+    std::atomic<bool> cancelRequested {false};  ///< Signals that the window is closing and the request must stop.
     std::atomic<bool> completed {false};  ///< Signals that the worker has finished writing its results.
     bool accepted = false;  ///< Whether the host accepted the request.
   };
@@ -1502,16 +1503,16 @@ namespace {
   }
 
   /**
-   * @brief Wait for host preparation while continuing to pump window events.
+   * @brief Wait for host preparation or cancel promptly when the window closes.
    * @param request Worker input and output that remains alive until the worker is joined.
-   * @return True when the launch or resume request succeeded.
+   * @return True when the launch or resume request succeeded and no quit is pending.
    */
   bool request_stream_on_host(HostStreamRequest &request) {
     const SDL_ThreadFunction launch = [](auto context) {
       auto &worker = *static_cast<HostStreamRequest *>(context);
       const auto &host = worker.target.host;
       const auto &address = host.activeAddress.empty() ? host.address : host.activeAddress;
-      worker.accepted = network::launch_or_resume_stream(address, app::effective_host_port(host.port), worker.target.clientIdentity, worker.configuration, &worker.result, &worker.error, host.identity.certificateFingerprint);
+      worker.accepted = network::launch_or_resume_stream(address, app::effective_host_port(host.port), worker.target.clientIdentity, worker.configuration, &worker.result, &worker.error, {host.identity.certificateFingerprint, &worker.cancelRequested});
       worker.completed.store(true);
       return 0;
     };
@@ -1521,12 +1522,20 @@ namespace {
       return false;
     }
 
-    while (!request.completed.load()) {
+    const auto checkForQuit = [&request] {
       SDL_PumpEvents();
+      if (SDL_HasEvent(SDL_EVENT_QUIT)) {
+        request.cancelRequested.store(true);
+      }
+    };
+    while (!request.completed.load()) {
+      checkForQuit();
       SDL_Delay(STREAM_FRAME_DELAY_MILLISECONDS);
     }
     SDL_WaitThread(thread, nullptr);
-    return request.accepted;
+    // A quit queued alongside a successful response still takes priority over RTSP.
+    checkForQuit();
+    return request.accepted && !request.cancelRequested.load();
   }
 
   /**
@@ -1880,8 +1889,14 @@ namespace streaming {
     logging::info("stream", "Stream startup: host request took " + std::to_string(SDL_GetTicks() - hostRequestStarted) + " ms");
     if (!accepted) {
       close_stream_ui_resources(&resources);
-      report.message = std::move(hostRequest.error);
-      logging::error("stream", report.message);
+      if (hostRequest.cancelRequested.load()) {
+        report.quitRequested = true;
+        report.message = "Cancelled stream startup";
+        logging::info("stream", report.message);
+      } else {
+        report.message = std::move(hostRequest.error);
+        logging::error("stream", report.message);
+      }
       return false;
     }
 
