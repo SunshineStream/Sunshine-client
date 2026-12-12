@@ -297,6 +297,51 @@ namespace {
 #ifndef OPENSSL_NO_SOCK
   using LoopbackClock = std::chrono::steady_clock;
   using BioChain = std::unique_ptr<BIO, decltype(&BIO_free_all)>;
+  using TlsContext = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
+
+  /** @brief Run host queries against a test server on an ephemeral loopback port. */
+  class HostPairingLoopbackTest: public ::testing::Test {
+  protected:
+    /** @brief Bind a nonblocking listener and record its assigned port. */
+    void SetUp() override {
+      listener.reset(BIO_new_accept("127.0.0.1:0"));
+      ASSERT_NE(listener, nullptr);
+      ASSERT_EQ(BIO_set_nbio_accept(listener.get(), 1), 1);
+      ASSERT_EQ(BIO_set_nbio(listener.get(), 1), 1);
+      ASSERT_EQ(BIO_do_accept(listener.get()), 1);
+      const auto *portText = BIO_get_accept_port(listener.get());
+      ASSERT_NE(portText, nullptr);
+      port = static_cast<uint16_t>(std::stoi(portText));
+      ASSERT_NE(port, 0U);
+    }
+
+    std::unique_ptr<BIO, BioDeleter> listener;  ///< Listener for plain HTTP and TLS requests.
+    uint16_t port = 0;  ///< Ephemeral TCP port assigned to the listener.
+  };
+
+  /**
+   * @brief Load TLS server credentials for loopback requests.
+   * @param identity PEM certificate and key to present to the client.
+   * @return The server context, or an empty context if the credentials could not be loaded.
+   */
+  TlsContext make_loopback_tls_context(const network::PairingIdentity &identity) {
+    TlsContext context(SSL_CTX_new(TLS_server_method()), &SSL_CTX_free);
+    if (context == nullptr) {
+      return {nullptr, &SSL_CTX_free};
+    }
+    const std::unique_ptr<BIO, BioDeleter> certificateInput(BIO_new_mem_buf(identity.certificatePem.data(), static_cast<int>(identity.certificatePem.size())));
+    const std::unique_ptr<BIO, BioDeleter> keyInput(BIO_new_mem_buf(identity.privateKeyPem.data(), static_cast<int>(identity.privateKeyPem.size())));
+    if (certificateInput == nullptr || keyInput == nullptr) {
+      return {nullptr, &SSL_CTX_free};
+    }
+    const std::unique_ptr<X509, decltype(&X509_free)> certificate(PEM_read_bio_X509(certificateInput.get(), nullptr, nullptr, nullptr), &X509_free);
+    const std::unique_ptr<EVP_PKEY, PkeyDeleter> key(PEM_read_bio_PrivateKey(keyInput.get(), nullptr, nullptr, nullptr));
+    if (certificate == nullptr || key == nullptr || SSL_CTX_use_certificate(context.get(), certificate.get()) != 1 || SSL_CTX_use_PrivateKey(context.get(), key.get()) != 1) {
+      return {nullptr, &SSL_CTX_free};
+    }
+    SSL_CTX_set_quiet_shutdown(context.get(), 1);
+    return context;
+  }
 
   /**
    * @brief Retry a nonblocking test-host BIO operation until it progresses or times out.
@@ -1378,34 +1423,94 @@ namespace {
     EXPECT_TRUE(result.rtspSessionUrl.empty());
   }
 
-#ifndef OPENSSL_NO_SOCK
-  /** @brief A cancelled launch returns while the TLS peer still holds its response open. */
-  TEST(HostPairingTest, CancelsLaunchWhileReadingAnIncompleteTlsResponse) {
+  /** @brief Cancelling the authorization query stops launch before a session request is sent. */
+  TEST(HostPairingTest, CancelsStreamWhileAuthorizingWithHost) {
     const auto identity = network::create_pairing_identity();
     ASSERT_TRUE(network::is_valid_pairing_identity(identity));
-    const std::unique_ptr<BIO, BioDeleter> certificateInput(BIO_new_mem_buf(identity.certificatePem.data(), static_cast<int>(identity.certificatePem.size())));
-    const std::unique_ptr<BIO, BioDeleter> keyInput(BIO_new_mem_buf(identity.privateKeyPem.data(), static_cast<int>(identity.privateKeyPem.size())));
-    ASSERT_NE(certificateInput, nullptr);
-    ASSERT_NE(keyInput, nullptr);
-    const std::unique_ptr<X509, decltype(&X509_free)> certificate(PEM_read_bio_X509(certificateInput.get(), nullptr, nullptr, nullptr), &X509_free);
-    const std::unique_ptr<EVP_PKEY, PkeyDeleter> key(PEM_read_bio_PrivateKey(keyInput.get(), nullptr, nullptr, nullptr));
-    const std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> tlsContext(SSL_CTX_new(TLS_server_method()), &SSL_CTX_free);
-    ASSERT_NE(certificate, nullptr);
-    ASSERT_NE(key, nullptr);
-    ASSERT_NE(tlsContext, nullptr);
-    ASSERT_EQ(SSL_CTX_use_certificate(tlsContext.get(), certificate.get()), 1);
-    ASSERT_EQ(SSL_CTX_use_PrivateKey(tlsContext.get(), key.get()), 1);
-    SSL_CTX_set_quiet_shutdown(tlsContext.get(), 1);
+    std::atomic cancelRequested {false};
+    int requests = 0;
+    const auto serverInfo = make_server_info_xml(true, 47989U, 47990U);
+    const ScopedHostPairingHttpTestHandler handler([&cancelRequested, &requests, &serverInfo](const HostPairingHttpTestRequest &request, HostPairingHttpTestResponse *response, std::string *, const std::atomic<bool> *cancellation) {
+      ++requests;
+      EXPECT_EQ(cancellation, &cancelRequested);
+      EXPECT_EQ(request.pathAndQuery.find("/serverinfo?"), 0U);
+      EXPECT_EQ(request.useTls, requests == 2);
+      if (request.useTls) {
+        cancelRequested.store(true);
+      }
+      response->statusCode = 200;
+      response->body = serverInfo;
+      return true;
+    });
 
-    const std::unique_ptr<BIO, BioDeleter> listener(BIO_new_accept("127.0.0.1:0"));
-    ASSERT_NE(listener, nullptr);
-    ASSERT_EQ(BIO_set_nbio_accept(listener.get(), 1), 1);
-    ASSERT_EQ(BIO_set_nbio(listener.get(), 1), 1);
-    ASSERT_EQ(BIO_do_accept(listener.get()), 1);
-    const auto *portText = BIO_get_accept_port(listener.get());
-    ASSERT_NE(portText, nullptr);
-    const auto port = static_cast<uint16_t>(std::stoi(portText));
-    ASSERT_NE(port, 0U);
+    network::StreamLaunchResult result {};
+    std::string error;
+    const network::StreamLaunchConfiguration configuration {101, 640, 480, 30, AUDIO_CONFIGURATION_STEREO, false, 6000, std::string(32, '1'), std::string(32, '2')};
+    EXPECT_FALSE(network::launch_or_resume_stream("127.0.0.1", 47989, identity, configuration, &result, &error, {{}, &cancelRequested}));
+    EXPECT_EQ(requests, 2);
+    EXPECT_EQ(error, "Pairing cancelled");
+    EXPECT_TRUE(result.rtspSessionUrl.empty());
+  }
+
+#ifndef OPENSSL_NO_SOCK
+  /** @brief Read a close-delimited HTTP response before querying the paired host over native TLS. */
+  TEST_F(HostPairingLoopbackTest, AuthorizesAfterCloseDelimitedServerInfo) {
+    using namespace std::chrono_literals;
+    const auto identity = network::create_pairing_identity();
+    const auto tlsContext = make_loopback_tls_context(identity);
+    ASSERT_NE(tlsContext, nullptr);
+    const std::string plainResponse = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + make_server_info_xml(false, port, port);
+    const std::string body = make_server_info_xml(true, port, port, "Authorized host");
+    const std::string tlsResponse = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    std::thread server([this, &plainResponse, &tlsContext, &tlsResponse] {
+      const auto deadline = LoopbackClock::now() + 5s;
+      if (!serve_loopback_request(*listener, nullptr, deadline, "GET /serverinfo?", plainResponse)) {
+        return;
+      }
+      serve_loopback_request(*listener, tlsContext.get(), deadline, "GET /serverinfo?", tlsResponse);
+    });
+    network::HostPairingServerInfo serverInfo {};
+    std::string error;
+    const bool queried = network::query_server_info("127.0.0.1", port, &identity, &serverInfo, &error);
+    server.join();
+    EXPECT_TRUE(queried) << error;
+    EXPECT_TRUE(serverInfo.paired);
+    EXPECT_TRUE(serverInfo.pairingStatusCurrentClient);
+    EXPECT_EQ(serverInfo.hostName, "Authorized host");
+  }
+
+  /** @brief A cancellable discovery request still times out when its peer stops sending bytes. */
+  TEST_F(HostPairingLoopbackTest, ReportsTimeoutWhileReadingServerInfo) {
+    using namespace std::chrono_literals;
+    std::atomic clientFinished {false};
+    bool finishedBeforeClose = false;
+    std::thread server([this, &clientFinished, &finishedBeforeClose] {
+      constexpr std::string_view partialResponse = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n<root>";
+      if (const auto connection = serve_loopback_request(*listener, nullptr, LoopbackClock::now() + 5s, "GET /serverinfo?", partialResponse); connection != nullptr) {
+        const auto closeDeadline = LoopbackClock::now() + 8s;
+        while (!clientFinished.load() && LoopbackClock::now() < closeDeadline) {
+          std::this_thread::sleep_for(5ms);
+        }
+        finishedBeforeClose = clientFinished.load();
+      }
+    });
+    const std::atomic cancelRequested {false};
+    network::HostPairingServerInfo serverInfo {};
+    std::string error;
+    const bool queried = network::query_server_info("127.0.0.1", port, nullptr, &serverInfo, &error, {}, &cancelRequested);
+    clientFinished.store(true);
+    server.join();
+    EXPECT_TRUE(finishedBeforeClose) << error;
+    EXPECT_FALSE(queried);
+    EXPECT_NE(error.find("Timed out while reading the host pairing response"), std::string::npos) << error;
+    EXPECT_TRUE(serverInfo.hostName.empty());
+  }
+
+  /** @brief A cancelled launch returns while the TLS peer still holds its response open. */
+  TEST_F(HostPairingLoopbackTest, CancelsLaunchWhileReadingAnIncompleteTlsResponse) {
+    const auto identity = network::create_pairing_identity();
+    const auto tlsContext = make_loopback_tls_context(identity);
+    ASSERT_NE(tlsContext, nullptr);
     const std::string body = make_server_info_xml(true, port, port);
     const std::string serverInfo = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
 
@@ -1415,7 +1520,7 @@ namespace {
     std::atomic cancelRequested {false};
     std::atomic clientFinished {false};
     bool finishedBeforeClose = false;
-    std::thread server([&listener, &tlsContext, &serverInfo, &cancelRequested, &clientFinished, &finishedBeforeClose] {
+    std::thread server([this, &tlsContext, &serverInfo, &cancelRequested, &clientFinished, &finishedBeforeClose] {
       finishedBeforeClose = serve_cancellable_launch(*listener, *tlsContext, serverInfo, cancelRequested, clientFinished);
     });
     const bool started = network::launch_or_resume_stream("127.0.0.1", port, identity, configuration, &result, &error, {{}, &cancelRequested});
