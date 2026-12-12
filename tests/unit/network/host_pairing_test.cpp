@@ -304,19 +304,36 @@ namespace {
   protected:
     /** @brief Bind a nonblocking listener and record its assigned port. */
     void SetUp() override {
-      listener.reset(BIO_new_accept("127.0.0.1:0"));
-      ASSERT_NE(listener, nullptr);
-      ASSERT_EQ(BIO_set_nbio_accept(listener.get(), 1), 1);
-      ASSERT_EQ(BIO_set_nbio(listener.get(), 1), 1);
-      ASSERT_EQ(BIO_do_accept(listener.get()), 1);
-      const auto *portText = BIO_get_accept_port(listener.get());
+      listener_.reset(BIO_new_accept("127.0.0.1:0"));
+      ASSERT_NE(listener_, nullptr);
+      ASSERT_EQ(BIO_set_nbio_accept(listener_.get(), 1), 1);
+      ASSERT_EQ(BIO_set_nbio(listener_.get(), 1), 1);
+      ASSERT_EQ(BIO_do_accept(listener_.get()), 1);
+      const auto *portText = BIO_get_accept_port(listener_.get());
       ASSERT_NE(portText, nullptr);
-      port = static_cast<uint16_t>(std::stoi(portText));
-      ASSERT_NE(port, 0U);
+      port_ = static_cast<uint16_t>(std::stoi(portText));
+      ASSERT_NE(port_, 0U);
     }
 
-    std::unique_ptr<BIO, BioDeleter> listener;  ///< Listener for plain HTTP and TLS requests.
-    uint16_t port = 0;  ///< Ephemeral TCP port assigned to the listener.
+    /**
+     * @brief Borrow the bound listener.
+     * @return Listener for plain HTTP and TLS requests.
+     */
+    BIO &loopback_listener() const {
+      return *listener_;
+    }
+
+    /**
+     * @brief Get the port assigned to the listener.
+     * @return Ephemeral TCP port for loopback requests.
+     */
+    uint16_t loopback_port() const {
+      return port_;
+    }
+
+  private:
+    std::unique_ptr<BIO, BioDeleter> listener_;  ///< Owned server listener.
+    uint16_t port_ = 0;  ///< Bound server port.
   };
 
   /**
@@ -334,9 +351,10 @@ namespace {
     if (certificateInput == nullptr || keyInput == nullptr) {
       return {nullptr, &SSL_CTX_free};
     }
-    const std::unique_ptr<X509, decltype(&X509_free)> certificate(PEM_read_bio_X509(certificateInput.get(), nullptr, nullptr, nullptr), &X509_free);
-    const std::unique_ptr<EVP_PKEY, PkeyDeleter> key(PEM_read_bio_PrivateKey(keyInput.get(), nullptr, nullptr, nullptr));
-    if (certificate == nullptr || key == nullptr || SSL_CTX_use_certificate(context.get(), certificate.get()) != 1 || SSL_CTX_use_PrivateKey(context.get(), key.get()) != 1) {
+    if (const std::unique_ptr<X509, decltype(&X509_free)> certificate(PEM_read_bio_X509(certificateInput.get(), nullptr, nullptr, nullptr), &X509_free); certificate == nullptr || SSL_CTX_use_certificate(context.get(), certificate.get()) != 1) {
+      return {nullptr, &SSL_CTX_free};
+    }
+    if (const std::unique_ptr<EVP_PKEY, PkeyDeleter> key(PEM_read_bio_PrivateKey(keyInput.get(), nullptr, nullptr, nullptr)); key == nullptr || SSL_CTX_use_PrivateKey(context.get(), key.get()) != 1) {
       return {nullptr, &SSL_CTX_free};
     }
     SSL_CTX_set_quiet_shutdown(context.get(), 1);
@@ -1459,15 +1477,16 @@ namespace {
     const auto identity = network::create_pairing_identity();
     const auto tlsContext = make_loopback_tls_context(identity);
     ASSERT_NE(tlsContext, nullptr);
+    const auto port = loopback_port();
     const std::string plainResponse = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + make_server_info_xml(false, port, port);
     const std::string body = make_server_info_xml(true, port, port, "Authorized host");
     const std::string tlsResponse = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
     std::thread server([this, &plainResponse, &tlsContext, &tlsResponse] {
       const auto deadline = LoopbackClock::now() + 5s;
-      if (!serve_loopback_request(*listener, nullptr, deadline, "GET /serverinfo?", plainResponse)) {
+      if (!serve_loopback_request(loopback_listener(), nullptr, deadline, "GET /serverinfo?", plainResponse)) {
         return;
       }
-      serve_loopback_request(*listener, tlsContext.get(), deadline, "GET /serverinfo?", tlsResponse);
+      serve_loopback_request(loopback_listener(), tlsContext.get(), deadline, "GET /serverinfo?", tlsResponse);
     });
     network::HostPairingServerInfo serverInfo {};
     std::string error;
@@ -1486,7 +1505,7 @@ namespace {
     bool finishedBeforeClose = false;
     std::thread server([this, &clientFinished, &finishedBeforeClose] {
       constexpr std::string_view partialResponse = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n<root>";
-      if (const auto connection = serve_loopback_request(*listener, nullptr, LoopbackClock::now() + 5s, "GET /serverinfo?", partialResponse); connection != nullptr) {
+      if (const auto connection = serve_loopback_request(loopback_listener(), nullptr, LoopbackClock::now() + 5s, "GET /serverinfo?", partialResponse); connection != nullptr) {
         const auto closeDeadline = LoopbackClock::now() + 8s;
         while (!clientFinished.load() && LoopbackClock::now() < closeDeadline) {
           std::this_thread::sleep_for(5ms);
@@ -1497,7 +1516,7 @@ namespace {
     const std::atomic cancelRequested {false};
     network::HostPairingServerInfo serverInfo {};
     std::string error;
-    const bool queried = network::query_server_info("127.0.0.1", port, nullptr, &serverInfo, &error, {}, &cancelRequested);
+    const bool queried = network::query_server_info("127.0.0.1", loopback_port(), nullptr, &serverInfo, &error, {}, &cancelRequested);
     clientFinished.store(true);
     server.join();
     EXPECT_TRUE(finishedBeforeClose) << error;
@@ -1511,6 +1530,7 @@ namespace {
     const auto identity = network::create_pairing_identity();
     const auto tlsContext = make_loopback_tls_context(identity);
     ASSERT_NE(tlsContext, nullptr);
+    const auto port = loopback_port();
     const std::string body = make_server_info_xml(true, port, port);
     const std::string serverInfo = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
 
@@ -1521,7 +1541,7 @@ namespace {
     std::atomic clientFinished {false};
     bool finishedBeforeClose = false;
     std::thread server([this, &tlsContext, &serverInfo, &cancelRequested, &clientFinished, &finishedBeforeClose] {
-      finishedBeforeClose = serve_cancellable_launch(*listener, *tlsContext, serverInfo, cancelRequested, clientFinished);
+      finishedBeforeClose = serve_cancellable_launch(loopback_listener(), *tlsContext, serverInfo, cancelRequested, clientFinished);
     });
     const bool started = network::launch_or_resume_stream("127.0.0.1", port, identity, configuration, &result, &error, {{}, &cancelRequested});
     clientFinished.store(true);
