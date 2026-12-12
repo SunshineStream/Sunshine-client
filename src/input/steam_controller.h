@@ -7,10 +7,15 @@
 // standard includes
 #include <array>
 #include <cstdint>
+#include <mutex>
 #include <utility>
+#include <vector>
 
 // lib includes
 #include <Limelight.h>
+
+// local includes
+#include "src/input/stream_input.h"
 
 namespace input {
   inline constexpr int STEAM_LEFT_TRIGGER_BUTTON = 22;  ///< Raw left click in the SDL 3.4 Triton backports.
@@ -51,4 +56,43 @@ namespace input {
    * @return Encoded report, with a zero size for an unknown target or effect kind.
    */
   SteamHapticReport steam_haptic_report(const LI_CONTROLLER_HAPTIC_EFFECT &effect);
+
+  /** @brief A haptic report for the controller that owned a slot when feedback arrived. */
+  struct PendingSteamHaptic {
+    unsigned int slot;  ///< Host controller number.
+    std::uint32_t device;  ///< SDL instance that owned the slot.
+    SteamHapticReport report;  ///< Encoded controller output report.
+  };
+
+  /** @brief Transfers ordered haptic effects from the transport thread to the input thread. */
+  class SteamHapticQueue {
+  public:
+    /**
+     * @brief Publish which haptic-capable device is assigned to one stream slot.
+     * @param slot Host controller number.
+     * @param device Current SDL instance ID, or zero when unassigned or unsupported.
+     */
+    void bind(unsigned int slot, std::uint32_t device);
+
+    /**
+     * @brief Queue one supported haptic effect for the device currently bound to a slot.
+     * @param slot Host controller number.
+     * @param effect Effect received from the host.
+     */
+    void enqueue(unsigned int slot, const LI_CONTROLLER_HAPTIC_EFFECT &effect);
+
+    /**
+     * @brief Move the queued effects to the input thread in arrival order.
+     * @return Reports with the slot and device observed at enqueue time.
+     */
+    std::vector<PendingSteamHaptic> take();
+
+    /** @brief Drop pending feedback and clear all slot assignments at session teardown. */
+    void clear();
+
+  private:
+    std::mutex mutex_;  ///< Protects the queue and its slot bindings.
+    std::array<std::uint32_t, MAX_STREAM_CONTROLLERS> devices_ {};  ///< Capable device per slot, or zero.
+    std::vector<PendingSteamHaptic> pending_;  ///< Bounded effects awaiting the input thread.
+  };
 }  // namespace input

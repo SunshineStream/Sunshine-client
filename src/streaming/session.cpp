@@ -109,7 +109,8 @@ namespace {
     TTF_Font *statisticsFont = nullptr;  ///< Font used only when rebuilding the live panel.
     bool statisticsEnabled = false;  ///< Performance Stats controls the live panel and end metrics.
     streaming::VideoStatisticsSampler statisticsSampler;  ///< One-second telemetry intervals.
-    streaming::StreamControls controller;
+    input::SteamHapticQueue haptics;  ///< Feedback shared with the connection's haptics callback.
+    streaming::StreamControls controller {haptics};  ///< Input router using the session's haptics queue.
     streaming::FfmpegStreamBackend mediaBackend {};
     std::optional<Uint64> startupTick;  ///< Session entry tick, cleared when the first video frame is presented.
     std::optional<VIDEO_MODE> pendingVideoMode;  ///< Output to switch to immediately before presenting decoded video.
@@ -173,7 +174,7 @@ namespace {
     std::atomic<bool> stopRequested = false;
     std::array<std::atomic<std::uint64_t>, 4> rumble {};  ///< Latest motor levels per host slot, with a pending marker.
     std::array<std::atomic<std::uint64_t>, 4> triggerRumble {};  ///< Latest trigger motor levels per host slot.
-    streaming::StreamControls *controller = nullptr;  ///< Session-owned haptic queue receiving transport feedback.
+    input::SteamHapticQueue *haptics = nullptr;  ///< Session-owned queue receiving transport feedback.
     std::array<std::array<std::atomic<std::uint32_t>, 2>, 4> motion {};  ///< Pending sensor rates per host slot.
     std::array<std::atomic<std::uint32_t>, 4> leds {};  ///< Pending controller colors per host slot.
     StreamProtocolLogBuffer protocolLog;  ///< Recent protocol messages reported by Moonlight callbacks.
@@ -1016,8 +1017,8 @@ namespace {
    * @param effect Effect valid for the duration of this callback.
    */
   void on_controller_haptics(std::uint16_t slot, const LI_CONTROLLER_HAPTIC_EFFECT *effect) {
-    if (auto *state = active_connection_state(); state != nullptr && state->controller != nullptr && effect != nullptr) {
-      state->controller->queue_controller_haptics(slot, *effect);
+    if (auto *state = active_connection_state(); state != nullptr && state->haptics != nullptr && effect != nullptr) {
+      state->haptics->enqueue(slot, *effect);
     }
   }
 
@@ -1913,7 +1914,7 @@ namespace streaming {
     }
 
     StreamConnectionState connectionState {};
-    connectionState.controller = &resources.controller;
+    connectionState.haptics = &resources.haptics;
     StreamStartContext startContext {};
     startContext.connectionState = &connectionState;
     startContext.mediaBackend = &resources.mediaBackend;

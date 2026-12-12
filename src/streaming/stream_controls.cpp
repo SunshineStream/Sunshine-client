@@ -298,6 +298,22 @@ namespace {
   }
 
   /**
+   * @brief Apply pending reports to still-connected devices on the SDL event thread.
+   * @param haptics Session queue receiving feedback from the host.
+   * @param router Current assignments of devices to stream slots.
+   */
+  void play_controller_haptics(input::SteamHapticQueue &haptics, const input::StreamInput &router) {
+    for (const auto &effect : haptics.take()) {
+      if (router.slot_device(effect.slot) != effect.device) {
+        continue;
+      }
+      if (auto *pad = SDL_GetGamepadFromID(effect.device); pad != nullptr && SDL_GamepadConnected(pad) && !SDL_SendGamepadEffect(pad, effect.report.bytes.data(), effect.report.size)) {
+        logging::debug("input", "Steam Controller haptic effect failed: " + std::string(SDL_GetError()));
+      }
+    }
+  }
+
+  /**
    * @brief Enqueue one ordered host input packet; transport calls do not wait for network I/O.
    * @param packet Transport-neutral input operation.
    */
@@ -430,32 +446,33 @@ namespace streaming {
     }
   }
 
-  StreamControls::StreamControls():
+  StreamControls::StreamControls(input::SteamHapticQueue &haptics):
+      haptics_(haptics),
       router_([this](const input::StreamPacket &packet) {
-        if (packet.type == input::StreamPacketType::arrival) {
-          if (SDL_Gamepad *pad = SDL_GetGamepadFromID(router_.slot_device(packet.slot)); pad != nullptr) {
-            const bool steamHidapi = uses_steam_hidapi(pad);
-            if (steamHidapi) {
-              const std::lock_guard lock(hapticMutex_);
-              hapticDevices_[packet.slot] = SDL_GetGamepadID(pad);
-            }
-            send_gamepad_arrival(packet, pad, steamHidapi);
-            return;
-          }
-        }
-        auto outgoing = packet;
-        if (packet.type == input::StreamPacketType::controller && packet.slot >= 0 && packet.slot < router_.controller_limit()) {
-          if (router_.slot_device(packet.slot) < 0) {
-            const std::lock_guard lock(hapticMutex_);
-            hapticDevices_[packet.slot] = 0;
-          }
-          latestHostController_[packet.slot] = packet.controller;
-          if (packet.slot == pulseSlot_) {
-            outgoing.controller.buttonFlags |= pulseButtons_;
-          }
-        }
-        send_packet(outgoing);
+        events_.send_input(packet);
       }) {
+  }
+
+  void StreamControls::EventHandler::send_input(const input::StreamPacket &packet) const {
+    if (packet.type == input::StreamPacketType::arrival) {
+      if (SDL_Gamepad *pad = SDL_GetGamepadFromID(controls_.router_.slot_device(packet.slot)); pad != nullptr) {
+        const bool steamHidapi = uses_steam_hidapi(pad);
+        controls_.haptics_.bind(packet.slot, steamHidapi ? SDL_GetGamepadID(pad) : 0);
+        send_gamepad_arrival(packet, pad, steamHidapi);
+        return;
+      }
+    }
+    auto outgoing = packet;
+    if (packet.type == input::StreamPacketType::controller && packet.slot >= 0 && packet.slot < controls_.router_.controller_limit()) {
+      if (controls_.router_.slot_device(packet.slot) < 0) {
+        controls_.haptics_.bind(packet.slot, 0);
+      }
+      controls_.latestHostController_[packet.slot] = packet.controller;
+      if (packet.slot == controls_.pulseSlot_) {
+        outgoing.controller.buttonFlags |= controls_.pulseButtons_;
+      }
+    }
+    send_packet(outgoing);
   }
 
   int StreamControls::gamepad_slot(SDL_JoystickID device) const {
@@ -552,39 +569,6 @@ namespace streaming {
     }
   }
 
-  void StreamControls::queue_controller_haptics(unsigned int slot, const LI_CONTROLLER_HAPTIC_EFFECT &effect) {
-    const auto report = input::steam_haptic_report(effect);
-    if (slot >= hapticDevices_.size() || report.size == 0) {
-      return;
-    }
-    const std::lock_guard lock(hapticMutex_);
-    if (const auto device = hapticDevices_[slot]; device != 0) {
-      constexpr std::size_t maxPendingEffects = 32;
-      if (pendingHaptics_.size() == maxPendingEffects) {
-        pendingHaptics_.pop_front();
-      }
-      pendingHaptics_.push_back({slot, device, report});
-    }
-  }
-
-  void StreamControls::apply_controller_haptics() {
-    std::unique_lock lock(hapticMutex_);
-    if (pendingHaptics_.empty()) {
-      return;
-    }
-    auto pending = std::move(pendingHaptics_);
-    pendingHaptics_.clear();
-    lock.unlock();
-    for (const auto &effect : pending) {
-      if (router_.slot_device(effect.slot) != effect.device) {
-        continue;
-      }
-      if (auto *pad = SDL_GetGamepadFromID(effect.device); pad != nullptr && SDL_GamepadConnected(pad) && !SDL_SendGamepadEffect(pad, effect.report.bytes.data(), effect.report.size)) {
-        logging::debug("input", "Steam Controller haptic effect failed: " + std::string(SDL_GetError()));
-      }
-    }
-  }
-
   StreamControls::~StreamControls() {
     close();
   }
@@ -638,11 +622,7 @@ namespace streaming {
   void StreamControls::close() {
     panel_.clear();
     panel_.icons.clear();
-    {
-      const std::lock_guard lock(hapticMutex_);
-      hapticDevices_.fill(0);
-      pendingHaptics_.clear();
-    }
+    haptics_.clear();
     for (auto &device : devices_) {
       if (device.handle != nullptr) {
         stop_gamepad_feedback(device.handle, device.steamHidapi);
@@ -1496,7 +1476,7 @@ namespace streaming {
       router_.set_captured(true);
       return true;
     }
-    apply_controller_haptics();
+    play_controller_haptics(haptics_, router_);
     poll();
     const Uint32 now = SDL_GetTicks();
     screenshotChanged = screenshotNotification_.tick(now) || screenshotChanged;

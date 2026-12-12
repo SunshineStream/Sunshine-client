@@ -7,10 +7,8 @@
 // standard includes
 #include <array>
 #include <cstddef>
-#include <deque>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -51,8 +49,9 @@ namespace streaming {
   public:
     /**
      * @brief Construct an event-thread input router.
+     * @param haptics Session queue shared with the transport callback thread.
      */
-    StreamControls();
+    explicit StreamControls(input::SteamHapticQueue &haptics);
     /**
      * @brief Close owned controllers.
      */
@@ -134,12 +133,6 @@ namespace streaming {
      */
     void rumble(unsigned int slot, std::uint16_t first, std::uint16_t second, bool triggers);
     /**
-     * @brief Queue an addressable effect from the transport callback thread.
-     * @param slot Host controller number.
-     * @param effect Haptic effect received by the callback.
-     */
-    void queue_controller_haptics(unsigned int slot, const LI_CONTROLLER_HAPTIC_EFFECT &effect);
-    /**
      * @brief Start or stop motion reports for one host controller.
      * @param slot Host controller number.
      * @param motionType Protocol motion sensor selector.
@@ -190,16 +183,6 @@ namespace streaming {
       std::array<std::uint16_t, 2> motionRate {};  ///< Accelerometer and gyro rates requested by the host.
       std::array<Uint64, 2> lastMotionTimestamp {};  ///< Last event timestamp forwarded per sensor.
     };
-
-    /** @brief Haptic report bound to the device assigned when feedback arrived. */
-    struct PendingHaptic {
-      unsigned int slot;  ///< Host controller number.
-      SDL_JoystickID device;  ///< SDL instance that owned the slot.
-      input::SteamHapticReport report;  ///< Encoded controller output report.
-    };
-
-    /** @brief Apply queued effects for still-connected devices on the event thread. */
-    void apply_controller_haptics();
 
     /**
      * @brief Forward controller touch, sensor and battery events for an active stream.
@@ -331,6 +314,11 @@ namespace streaming {
        * @param controls Session whose lifetime contains this handler.
        */
       explicit EventHandler(StreamControls &controls) noexcept;
+      /**
+       * @brief Send router output and synchronize the local device assigned to each host slot.
+       * @param packet Outgoing input or controller arrival packet.
+       */
+      void send_input(const input::StreamPacket &packet) const;
       /**
        * @brief Apply sampled or queued digital/stick navigation with shared repeat timing.
        * @param sample Controller state, with positive stick Y upward.
@@ -467,9 +455,7 @@ namespace streaming {
 
     EventHandler events_ {*this};  ///< Input processing bound to this session's stable lifetime.
     std::array<Device, input::MAX_STREAM_CONTROLLERS> devices_ {};  ///< Stable local controller slots.
-    std::mutex hapticMutex_;  ///< Protects feedback and slot assignments shared with the transport thread.
-    std::array<SDL_JoystickID, input::MAX_STREAM_CONTROLLERS> hapticDevices_ {};  ///< Capable device per host slot, or zero.
-    std::deque<PendingHaptic> pendingHaptics_;  ///< Ordered addressable effects awaiting the event thread.
+    input::SteamHapticQueue &haptics_;  ///< Session feedback awaiting the input thread.
     input::StreamInput router_;  ///< Ordered event-thread host input.
     input::StreamMenu menu_;  ///< Local menu state.
     bool focused_ = true;  ///< Window focus state.

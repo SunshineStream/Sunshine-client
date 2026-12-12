@@ -1,13 +1,9 @@
 [
   {
     "type": "git",
-    "url": "https://github.com/moonlight-stream/moonlight-common-c.git",
-    "commit": "b4ee1cea3d19e13c0b37c26585e6b1ee174effcb",
-    "dest": "deps/moonlight-common-c"
-  },
-  {
-    "type": "patch",
-    "path": "modules/sunshine-client/moonlight-common-c-steam-controller.patch",
+    "url": "https://github.com/ReenigneArcher/moonlight-common-c.git",
+    "branch": "codex/sunshine-client-steam-controller",
+    "commit": "ba82a14f268a9575abf6b465c6bdbb1f31b6f908",
     "dest": "deps/moonlight-common-c"
   }
 ]

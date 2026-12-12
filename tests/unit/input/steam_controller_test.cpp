@@ -7,6 +7,7 @@
 
 // standard includes
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
@@ -65,4 +66,56 @@ TEST(SteamControllerTest, EncodesToneAndSweepTimings) {
 TEST(SteamControllerTest, RejectsUnsupportedEffects) {
   EXPECT_EQ(input::steam_haptic_report({.target = 4, .kind = LI_HAPTIC_EFFECT_CLICK}).size, 0);
   EXPECT_EQ(input::steam_haptic_report({.target = LI_HAPTIC_TARGET_LEFT, .kind = 0xff}).size, 0);
+}
+
+/** @brief Keep effects ordered and attached to the original SDL instance when a slot is reused. */
+TEST(SteamHapticQueueTest, PreservesDeviceIdentityAndEffectOrder) {
+  input::SteamHapticQueue queue;
+  constexpr unsigned int slot = input::MAX_STREAM_CONTROLLERS - 1;
+  queue.bind(slot, 10);
+  queue.enqueue(slot, {.target = LI_HAPTIC_TARGET_LEFT, .kind = LI_HAPTIC_EFFECT_CLICK});
+  queue.bind(slot, 20);
+  queue.enqueue(slot, {.target = LI_HAPTIC_TARGET_RIGHT, .kind = LI_HAPTIC_EFFECT_OFF});
+
+  const auto effects = queue.take();
+  ASSERT_EQ(effects.size(), 2U);
+  EXPECT_EQ(effects[0].slot, slot);
+  EXPECT_EQ(effects[0].device, 10U);
+  EXPECT_EQ(effects[0].report.bytes[1], LI_HAPTIC_TARGET_LEFT);
+  EXPECT_EQ(effects[1].slot, slot);
+  EXPECT_EQ(effects[1].device, 20U);
+  EXPECT_EQ(effects[1].report.bytes[1], LI_HAPTIC_TARGET_RIGHT);
+  EXPECT_EQ(effects[1].report.bytes[2], LI_HAPTIC_EFFECT_OFF);
+  EXPECT_TRUE(queue.take().empty());
+}
+
+/** @brief Ignore feedback for unsupported or unbound slots and reset the queue at teardown. */
+TEST(SteamHapticQueueTest, IgnoresUnboundAndInvalidRequests) {
+  input::SteamHapticQueue queue;
+  constexpr LI_CONTROLLER_HAPTIC_EFFECT click {.target = LI_HAPTIC_TARGET_LEFT, .kind = LI_HAPTIC_EFFECT_CLICK};
+  queue.bind(input::MAX_STREAM_CONTROLLERS, 10);
+  queue.enqueue(input::MAX_STREAM_CONTROLLERS, click);
+  queue.enqueue(0, click);
+  queue.bind(0, 10);
+  queue.enqueue(0, {.target = LI_HAPTIC_TARGET_LEFT, .kind = 0xff});
+  EXPECT_TRUE(queue.take().empty());
+
+  queue.enqueue(0, click);
+  queue.clear();
+  queue.enqueue(0, click);
+  EXPECT_TRUE(queue.take().empty());
+}
+
+/** @brief Bound pending feedback while preserving the order of the most recent reports. */
+TEST(SteamHapticQueueTest, DropsOldestReportsWhenFull) {
+  input::SteamHapticQueue queue;
+  queue.bind(0, 10);
+  for (std::uint8_t i = 0; i < 40; ++i) {
+    queue.enqueue(0, {.target = LI_HAPTIC_TARGET_BOTH, .kind = LI_HAPTIC_EFFECT_SCRIPT, .scriptId = i});
+  }
+  const auto effects = queue.take();
+  ASSERT_EQ(effects.size(), 32U);
+  for (std::size_t i = 0; i < effects.size(); ++i) {
+    EXPECT_EQ(effects[i].report.bytes[2], i + 8);
+  }
 }

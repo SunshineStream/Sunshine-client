@@ -7,6 +7,7 @@
 
 // standard includes
 #include <algorithm>
+#include <cstddef>
 #include <limits>
 
 namespace {
@@ -73,5 +74,39 @@ namespace input {
       default:
         return {};
     }
+  }
+
+  void SteamHapticQueue::bind(unsigned int slot, std::uint32_t device) {
+    if (slot < devices_.size()) {
+      const std::lock_guard lock(mutex_);
+      devices_[slot] = device;
+    }
+  }
+
+  void SteamHapticQueue::enqueue(unsigned int slot, const LI_CONTROLLER_HAPTIC_EFFECT &effect) {
+    const auto report = steam_haptic_report(effect);
+    if (slot >= devices_.size() || report.size == 0) {
+      return;
+    }
+    const std::lock_guard lock(mutex_);
+    if (const auto device = devices_[slot]; device != 0) {
+      // Keep recent feedback when the input thread falls behind.
+      constexpr std::size_t maxPendingEffects = 32;
+      if (pending_.size() == maxPendingEffects) {
+        pending_.erase(pending_.begin());
+      }
+      pending_.push_back({slot, device, report});
+    }
+  }
+
+  std::vector<PendingSteamHaptic> SteamHapticQueue::take() {
+    const std::lock_guard lock(mutex_);
+    return std::exchange(pending_, {});
+  }
+
+  void SteamHapticQueue::clear() {
+    const std::lock_guard lock(mutex_);
+    devices_.fill(0);
+    pending_.clear();
   }
 }  // namespace input
