@@ -51,6 +51,7 @@
 #include "src/streaming/ffmpeg_stream_backend.h"
 #include "src/streaming/stats_overlay.h"
 #include "src/streaming/stream_controls.h"
+#include "src/streaming/transport_start.h"
 #include "src/streaming/video_codec_selection.h"
 #include "src/ui/asset_path.h"
 #include "src/ui/brand_colors.h"
@@ -181,9 +182,7 @@ namespace {
     StreamConnectionState *connectionState = nullptr;
     STREAM_CONFIGURATION streamConfiguration {};
     SERVER_INFORMATION serverInformation {};
-    CONNECTION_LISTENER_CALLBACKS connectionCallbacks {};
-    DECODER_RENDERER_CALLBACKS videoCallbacks {};
-    AUDIO_RENDERER_CALLBACKS audioCallbacks {};
+    streaming::StreamTransportCallbacks callbacks {};  ///< Callbacks used for every connection attempt.
     streaming::FfmpegStreamBackend *mediaBackend = nullptr;
     std::string address;
     std::string reportedAppVersion;
@@ -202,6 +201,16 @@ namespace {
     StreamConnectionState &connectionState;
     StreamUiResources &resources;
     std::string &statusMessage;  ///< Result text to update if setup fails.
+  };
+
+  /** @brief Owns the inputs and results shared with the host launch worker. */
+  struct HostStreamRequest {
+    const streaming::StreamSessionTarget &target;  ///< Selected host, app and client identity.
+    const network::StreamLaunchConfiguration &configuration;  ///< Requested mode, audio and input keys.
+    network::StreamLaunchResult result {};  ///< Host response used to initialize transport.
+    std::string error {};  ///< Failure details from the worker.
+    std::atomic<bool> completed {false};  ///< Signals that the worker has finished writing its results.
+    bool accepted = false;  ///< Whether the host accepted the request.
   };
 
   class ScopedStreamVideoMode;
@@ -953,8 +962,6 @@ namespace {
     context->streamConfiguration.colorRange = COLOR_RANGE_LIMITED;
     std::memcpy(context->streamConfiguration.remoteInputAesKey, remoteInputKey.data(), remoteInputKey.size());
     std::memcpy(context->streamConfiguration.remoteInputAesIv, remoteInputIv.data(), remoteInputIv.size());
-
-    LiInitializeConnectionCallbacks(&context->connectionCallbacks);
   }
 
   void on_stage_starting(int stage) {
@@ -1072,16 +1079,10 @@ namespace {
 
     active_connection_state() = startContext->connectionState;
     startContext->connectionState->startResult.store(
-      LiStartConnection(
-        &startContext->serverInformation,
-        &startContext->streamConfiguration,
-        &startContext->connectionCallbacks,
-        &startContext->videoCallbacks,
-        &startContext->audioCallbacks,
-        startContext->mediaBackend,
-        0,
-        startContext->mediaBackend,
-        0
+      startContext->callbacks.start(
+        startContext->serverInformation,
+        startContext->streamConfiguration,
+        startContext->mediaBackend
       )
     );
     startContext->connectionState->startCompleted.store(true);
@@ -1501,6 +1502,34 @@ namespace {
   }
 
   /**
+   * @brief Wait for host preparation while continuing to pump window events.
+   * @param request Worker input and output that remains alive until the worker is joined.
+   * @return True when the launch or resume request succeeded.
+   */
+  bool request_stream_on_host(HostStreamRequest &request) {
+    const SDL_ThreadFunction launch = [](void *context) {
+      auto &worker = *static_cast<HostStreamRequest *>(context);
+      const auto &host = worker.target.host;
+      const auto &address = host.activeAddress.empty() ? host.address : host.activeAddress;
+      worker.accepted = network::launch_or_resume_stream(address, app::effective_host_port(host.port), worker.target.clientIdentity, worker.configuration, &worker.result, &worker.error, host.identity.certificateFingerprint);
+      worker.completed.store(true);
+      return 0;
+    };
+    SDL_Thread *thread = SDL_CreateThread(launch, "launch-on-host", &request);
+    if (thread == nullptr) {
+      request.error = std::string("Failed to start the host launch thread: ") + SDL_GetError();
+      return false;
+    }
+
+    while (!request.completed.load()) {
+      SDL_PumpEvents();
+      SDL_Delay(STREAM_FRAME_DELAY_MILLISECONDS);
+    }
+    SDL_WaitThread(thread, nullptr);
+    return request.accepted;
+  }
+
+  /**
    * @brief Run transport startup while the event thread handles input and presents progress.
    * @param attempt Resources and status for one transport startup attempt.
    * @return True when the worker ran to completion or cancellation.
@@ -1547,6 +1576,7 @@ namespace {
    * @brief Start transport with one retry per applicable RTSP fallback.
    *
    * A failed preferred MPEG-2 handshake can retry with standard codec negotiation.
+   * Default discovery is available for plaintext RTSP URLs.
    *
    * @param attempt Stream startup state and UI resources.
    * @param videoCodec User's requested codec selection.
@@ -1569,7 +1599,7 @@ namespace {
         return false;
       }
     }
-    if (!can_retry_rtsp_handshake(attempt.connectionState) || attempt.startContext.rtspSessionUrl.empty()) {
+    if (!can_retry_rtsp_handshake(attempt.connectionState) || !streaming::can_fallback_to_default_rtsp(attempt.startContext.rtspSessionUrl)) {
       return true;
     }
 
@@ -1776,7 +1806,8 @@ namespace streaming {
     const std::function<void()> &releaseShell,
     StreamSessionReport &report
   ) {
-    const auto &[host, app, clientIdentity] = target;
+    const auto &host = target.host;
+    const auto &app = target.app;
     const Uint64 sessionStarted = SDL_GetTicks();
     report = {};
     const ResolvedStreamParameters streamParameters = resolve_stream_parameters(videoMode, settings);
@@ -1825,10 +1856,6 @@ namespace streaming {
       return false;
     }
 
-    const std::string hostAddress = host.activeAddress.empty() ? host.address : host.activeAddress;
-    const uint16_t httpPort = app::effective_host_port(host.port);
-
-    network::StreamLaunchResult launchResult {};
     const VIDEO_MODE negotiatedOutputMode = resources.pendingVideoMode.value_or(activeStreamVideoMode);
     network::StreamLaunchConfiguration launchConfiguration {};
     launchConfiguration.appId = app.id;
@@ -1847,14 +1874,14 @@ namespace streaming {
     draw_stream_start_dialog(resources.renderer, resources, ui::build_stream_launch_dialog(host, app, ui::StreamStartupStep::starting_on_host), screenWidth, screenHeight);
     SDL_RenderPresent(resources.renderer);
 
-    std::string launchError;
+    HostStreamRequest hostRequest {target, launchConfiguration};
     const Uint64 hostRequestStarted = SDL_GetTicks();
-    const bool accepted = network::launch_or_resume_stream(hostAddress, httpPort, clientIdentity, launchConfiguration, &launchResult, &launchError, host.identity.certificateFingerprint);
+    const bool accepted = request_stream_on_host(hostRequest);
     logging::info("stream", "Stream startup: host request took " + std::to_string(SDL_GetTicks() - hostRequestStarted) + " ms");
     if (!accepted) {
       close_stream_ui_resources(&resources);
-      report.message = launchError;
-      logging::error("stream", launchError);
+      report.message = std::move(hostRequest.error);
+      logging::error("stream", report.message);
       return false;
     }
 
@@ -1862,6 +1889,7 @@ namespace streaming {
     StreamStartContext startContext {};
     startContext.connectionState = &connectionState;
     startContext.mediaBackend = &resources.mediaBackend;
+    const auto &launchResult = hostRequest.result;
     configure_stream_start_context(launchResult, remoteInputKey, remoteInputIv, negotiatedOutputMode, streamParameters, &startContext);
     bool localHost = false;
 #ifdef SUNSHINE_DESKTOP
@@ -1893,18 +1921,19 @@ namespace streaming {
         " | gfeVersion=" + printable_log_value(startContext.gfeVersion) +
         " | sessionUrl=" + printable_log_value(startContext.rtspSessionUrl)
     );
-    resources.mediaBackend.initialize_callbacks(&startContext.videoCallbacks, &startContext.audioCallbacks);
-    startContext.connectionCallbacks.stageStarting = on_stage_starting;
-    startContext.connectionCallbacks.rumble = on_controller_rumble<false>;
-    startContext.connectionCallbacks.rumbleTriggers = on_controller_rumble<true>;
-    startContext.connectionCallbacks.setMotionEventState = on_controller_motion;
-    startContext.connectionCallbacks.setControllerLED = on_controller_led;
-    startContext.connectionCallbacks.stageComplete = on_stage_complete;
-    startContext.connectionCallbacks.stageFailed = on_stage_failed;
-    startContext.connectionCallbacks.connectionStarted = on_connection_started;
-    startContext.connectionCallbacks.connectionTerminated = on_connection_terminated;
-    startContext.connectionCallbacks.connectionStatusUpdate = on_connection_status_update;
-    startContext.connectionCallbacks.logMessage = on_log_message;
+    resources.mediaBackend.initialize_callbacks(&startContext.callbacks.video, &startContext.callbacks.audio);
+    auto &listener = startContext.callbacks.listener;
+    listener.stageStarting = on_stage_starting;
+    listener.rumble = on_controller_rumble<false>;
+    listener.rumbleTriggers = on_controller_rumble<true>;
+    listener.setMotionEventState = on_controller_motion;
+    listener.setControllerLED = on_controller_led;
+    listener.stageComplete = on_stage_complete;
+    listener.stageFailed = on_stage_failed;
+    listener.connectionStarted = on_connection_started;
+    listener.connectionTerminated = on_connection_terminated;
+    listener.connectionStatusUpdate = on_connection_status_update;
+    listener.logMessage = on_log_message;
 
     bool rtspFallbackAttempted = false;
     if (const StreamStartAttemptContext startAttempt {host, app, startContext, connectionState, resources, report.message}; !run_stream_start_with_rtsp_fallback(startAttempt, settings.video.codec, &rtspFallbackAttempted)) {

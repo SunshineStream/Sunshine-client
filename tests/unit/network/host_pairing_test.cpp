@@ -33,6 +33,7 @@ namespace {
 
   constexpr int kDefaultPairingSocketTimeoutMilliseconds = 5000;
   constexpr int kPinEntrySocketTimeoutMilliseconds = 90000;
+  constexpr int kStreamStartSocketTimeoutMilliseconds = 120000;
   constexpr std::string_view kUnpairedClientErrorMessage = "The host reports that this client is no longer paired. Pair the host again.";
 
   class ScopedHostPairingHttpTestHandler {
@@ -1019,7 +1020,7 @@ namespace {
     EXPECT_NE(errorMessage.find("serverinfo unavailable"), std::string::npos);
   }
 
-  /** @brief Encode the key ID in the authenticated launch request using network byte order. */
+  /** @brief Give app startup its own timeout and encode the key ID in network byte order. */
   TEST(HostPairingTest, LaunchesANewStreamSessionWithAuthenticatedHttpsRequest) {
     const network::PairingIdentity identity = network::create_pairing_identity();
     ASSERT_TRUE(network::is_valid_pairing_identity(identity));
@@ -1028,6 +1029,7 @@ namespace {
       {
         [&identity](const HostPairingHttpTestRequest &request) {
           expect_unauthenticated_unique_id_request(request, identity, "/serverinfo");
+          EXPECT_EQ(request.socketIoTimeoutMilliseconds, kDefaultPairingSocketTimeoutMilliseconds);
         },
         true,
         200,
@@ -1036,6 +1038,7 @@ namespace {
       {
         [&identity](const HostPairingHttpTestRequest &request) {
           expect_authenticated_unique_id_request(request, identity, "/serverinfo");
+          EXPECT_EQ(request.socketIoTimeoutMilliseconds, kDefaultPairingSocketTimeoutMilliseconds);
         },
         true,
         200,
@@ -1044,6 +1047,7 @@ namespace {
       {
         [&identity](const HostPairingHttpTestRequest &request) {
           expect_authenticated_unique_id_request(request, identity, "/launch");
+          EXPECT_EQ(request.socketIoTimeoutMilliseconds, kStreamStartSocketTimeoutMilliseconds);
           EXPECT_EQ(extract_query_parameter(request.pathAndQuery, "appid"), "101");
           EXPECT_EQ(extract_query_parameter(request.pathAndQuery, "mode"), "640x480x30");
           EXPECT_EQ(extract_query_parameter(request.pathAndQuery, "localAudioPlayMode"), "1");
@@ -1148,7 +1152,7 @@ namespace {
     EXPECT_EQ(result.rtspSessionUrl, "rtsp://127.0.0.1:48010");
   }
 
-  /** @brief Preserve the sign bit of the key ID when resuming a stream. */
+  /** @brief Give resume time for encoder probes and preserve the sign bit of the key ID. */
   TEST(HostPairingTest, ResumesTheRunningSessionWhenTheRequestedAppIsAlreadyActive) {
     const network::PairingIdentity identity = network::create_pairing_identity();
     ASSERT_TRUE(network::is_valid_pairing_identity(identity));
@@ -1176,6 +1180,7 @@ namespace {
         [&identity](const HostPairingHttpTestRequest &request) {
           EXPECT_TRUE(request.useTls);
           EXPECT_NE(request.pathAndQuery.find("/resume?uniqueid=" + identity.uniqueId), std::string::npos);
+          EXPECT_EQ(request.socketIoTimeoutMilliseconds, kStreamStartSocketTimeoutMilliseconds);
           EXPECT_TRUE(extract_query_parameter(request.pathAndQuery, "appid").empty());
           EXPECT_TRUE(extract_query_parameter(request.pathAndQuery, "mode").empty());
           EXPECT_EQ(extract_query_parameter(request.pathAndQuery, "rikeyid"), "-19088744");

@@ -96,6 +96,7 @@ namespace {
   constexpr std::size_t CLIENT_SECRET_BYTE_COUNT = 16;
   constexpr int SOCKET_TIMEOUT_MILLISECONDS = 5000;
   constexpr int PIN_ENTRY_SOCKET_TIMEOUT_MILLISECONDS = 90000;
+  constexpr int STREAM_START_SOCKET_TIMEOUT_MILLISECONDS = 120000;
   constexpr uint16_t DEFAULT_SERVERINFO_HTTP_PORT = 47989;
   constexpr uint16_t DEFAULT_SERVERINFO_HTTPS_PORT = 47990;
   constexpr std::string_view DEFAULT_SERVERINFO_UNIQUE_ID = "0123456789ABCDEF";
@@ -2809,7 +2810,8 @@ namespace network {
     const std::string requestAddress = resolve_reachable_address(address, serverInfo);
     serverInfo.activeAddress = requestAddress;
     HttpResponse response {};
-    if (!http_get(requestAddress, serverInfo.httpsPort, pathAndQuery, true, &clientIdentity, serverCertificateFingerprint, &response, errorMessage)) {
+    // Like Moonlight Qt, give both /launch and /resume time for host preparation, including encoder probing.
+    if (!http_get(requestAddress, serverInfo.httpsPort, pathAndQuery, true, &clientIdentity, serverCertificateFingerprint, &response, errorMessage, nullptr, STREAM_START_SOCKET_TIMEOUT_MILLISECONDS)) {
       return false;
     }
 

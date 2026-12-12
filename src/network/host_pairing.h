@@ -252,7 +252,8 @@ namespace network {
    *
    * The helper first refreshes `/serverinfo` using the supplied paired client
    * identity, then resumes the running session when the requested app is
-   * already active or launches a new session otherwise.
+   * already active or launches a new session otherwise. Launch and resume use
+   * longer socket I/O timeouts to allow the host to prepare the stream.
    *
    * @param address Host address to query.
    * @param preferredHttpPort Preferred HTTP port override.
