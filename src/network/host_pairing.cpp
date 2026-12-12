@@ -377,6 +377,7 @@ namespace {
 
     /**
      * @brief Wait for socket readiness in intervals bounded by the cancellation and I/O deadlines.
+     * @details Convert each component of the polling interval to the platform's `timeval` field type.
      * @param writing True when waiting to send data.
      * @param deadline Absolute deadline for this operation.
      * @return True when ready, or false on cancellation, timeout or socket error.
@@ -392,7 +393,10 @@ namespace {
         }
 
         const auto waitMilliseconds = std::min(remaining, CANCEL_POLL_INTERVAL).count();
-        timeval wait {static_cast<long>(waitMilliseconds / 1000), static_cast<long>((waitMilliseconds % 1000) * 1000)};
+        timeval wait {
+          static_cast<decltype(timeval::tv_sec)>(waitMilliseconds / 1000),
+          static_cast<decltype(timeval::tv_usec)>((waitMilliseconds % 1000) * 1000),
+        };
         fd_set readySet;
         FD_ZERO(&readySet);
         FD_SET(handle_, &readySet);
