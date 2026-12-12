@@ -21,6 +21,7 @@
 
 // local includes
 #include "src/app/screenshot_library.h"
+#include "src/input/steam_controller.h"
 #include "src/input/stream_exit.h"
 #include "src/input/stream_input.h"
 #include "src/input/stream_menu.h"
@@ -48,8 +49,9 @@ namespace streaming {
   public:
     /**
      * @brief Construct an event-thread input router.
+     * @param haptics Session queue shared with the transport callback thread.
      */
-    StreamControls();
+    explicit StreamControls(input::SteamHapticQueue &haptics);
     /**
      * @brief Close owned controllers.
      */
@@ -177,6 +179,7 @@ namespace streaming {
       input::StreamExitChord chord;  ///< Event-order chord detection.
       input::ControllerState sample {};  ///< Latest sampled state.
       bool chordDown = false;  ///< Chord edge latch.
+      bool steamHidapi = false;  ///< Device exposes the Triton HIDAPI button layout and effects.
       std::array<std::uint16_t, 2> motionRate {};  ///< Accelerometer and gyro rates requested by the host.
       std::array<Uint64, 2> lastMotionTimestamp {};  ///< Last event timestamp forwarded per sensor.
     };
@@ -312,6 +315,11 @@ namespace streaming {
        */
       explicit EventHandler(StreamControls &controls) noexcept;
       /**
+       * @brief Send router output and synchronize the local device assigned to each host slot.
+       * @param packet Outgoing input or controller arrival packet.
+       */
+      void send_input(const input::StreamPacket &packet) const;
+      /**
        * @brief Apply sampled or queued digital/stick navigation with shared repeat timing.
        * @param sample Controller state, with positive stick Y upward.
        * @param now Current SDL tick.
@@ -328,10 +336,11 @@ namespace streaming {
        */
       void keyboard_trigger(const SDL_GamepadAxisEvent &axis) const;
       /**
-       * @brief Recognize the original Xbox raw-button shortcut.
+       * @brief Recognize the original Xbox raw-button shortcut and forward Triton inputs.
        * @param button Queued joystick button transition.
+       * @param active True once the transport is ready for input.
        */
-      void joystick_button(const SDL_JoyButtonEvent &button) const;
+      void joystick_button(const SDL_JoyButtonEvent &button, bool active) const;
       /**
        * @brief Route controller transitions before local menu activation.
        * @param button Queued controller button transition.
@@ -446,6 +455,7 @@ namespace streaming {
 
     EventHandler events_ {*this};  ///< Input processing bound to this session's stable lifetime.
     std::array<Device, input::MAX_STREAM_CONTROLLERS> devices_ {};  ///< Stable local controller slots.
+    input::SteamHapticQueue &haptics_;  ///< Session feedback awaiting the input thread.
     input::StreamInput router_;  ///< Ordered event-thread host input.
     input::StreamMenu menu_;  ///< Local menu state.
     bool focused_ = true;  ///< Window focus state.

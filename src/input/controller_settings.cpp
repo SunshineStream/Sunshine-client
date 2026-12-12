@@ -10,6 +10,7 @@
 
 // local includes
 #include "src/app/client_state.h"
+#include "src/input/steam_controller.h"
 #include "src/ui/controller_glyphs.h"
 
 #ifdef NXDK
@@ -63,8 +64,6 @@ namespace {
       ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_MISC1, "quick-access.svg", "Quick Access"},
       ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_TOUCHPAD, "left-trackpad.svg", "Left trackpad"},
       ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_MISC2, "right-trackpad.svg", "Right trackpad"},
-      ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_MISC3, "left-trigger-click.svg", "L2 click"},
-      ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_MISC4, "right-trigger-click.svg", "R2 click"},
       ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "left-grip-upper.svg", "L4"},
       ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "left-grip-lower.svg", "L5"},
       ExtraButton {GamepadGlyphs::steam_controller_2, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "right-grip-upper.svg", "R4"},
@@ -74,6 +73,15 @@ namespace {
     for (const auto &extra : extraButtons) {
       if (extra.layout == model && SDL_GamepadHasButton(gamepad, extra.button)) {
         dialog.extraButtons.push_back({extra.label, "icons\\" + ui::gamepad_glyph_asset(extra.glyph, model)});
+      }
+    }
+    if (model == GamepadGlyphs::steam_controller_2 && SDL_GetNumGamepadTouchpads(gamepad) == 2) {
+      const int count = SDL_GetNumJoystickButtons(SDL_GetGamepadJoystick(gamepad));
+      if (input::STEAM_LEFT_TRIGGER_BUTTON < count) {
+        dialog.extraButtons.push_back({"L2 click", "icons\\" + ui::gamepad_glyph_asset("left-trigger-click.svg", model)});
+      }
+      if (input::STEAM_RIGHT_TRIGGER_BUTTON < count) {
+        dialog.extraButtons.push_back({"R2 click", "icons\\" + ui::gamepad_glyph_asset("right-trigger-click.svg", model)});
       }
     }
   }
