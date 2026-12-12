@@ -11,6 +11,7 @@
 #include <cctype>
 #include <charconv>
 #include <cstring>
+#include <iterator>
 #include <vector>
 
 #if defined(NXDK)
@@ -54,7 +55,7 @@ namespace {
   }
 
   /**
-   * @brief Compare a local interface address to the normalized stream endpoint.
+   * @brief Compare address bytes and IPv6 scope with the normalized stream endpoint.
    * @param endpoint Address used for the stream.
    * @param address Address assigned to a local interface.
    * @return True when both addresses refer to the same interface endpoint.
@@ -70,7 +71,7 @@ namespace {
         return endpoint.ipv4.s_addr == candidate.ipv4.s_addr;
       }
       return !endpoint.isIpv4 && !candidate.isIpv4 && endpoint.scope == candidate.scope &&
-             std::memcmp(&endpoint.ipv6, &candidate.ipv6, sizeof(endpoint.ipv6)) == 0;
+             std::equal(std::begin(endpoint.ipv6.s6_addr), std::end(endpoint.ipv6.s6_addr), std::begin(candidate.ipv6.s6_addr));
     }
     return false;
   }
@@ -188,8 +189,7 @@ namespace network {
       }
     }
 #elif !defined(NXDK) && !defined(__ANDROID__)
-    ifaddrs *interfaces = nullptr;
-    if (getifaddrs(&interfaces) == 0) {
+    if (ifaddrs *interfaces = nullptr; getifaddrs(&interfaces) == 0) {
       bool found = false;
       for (const auto *entry = interfaces; entry != nullptr && !found; entry = entry->ifa_next) {
         found = entry->ifa_addr != nullptr && matches_local_address(endpoint, *entry->ifa_addr);

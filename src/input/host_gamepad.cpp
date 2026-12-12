@@ -11,9 +11,9 @@
 
   // Include Windows headers before the device and configuration manager APIs.
   // clang-format off
-  #include <windows.h>
+  #include <Windows.h>
   #include <cfgmgr32.h>
-  #include <setupapi.h>
+  #include <SetupAPI.h>
 // clang-format on
 #elif defined(SUNSHINE_DESKTOP) && defined(__linux__)
   #include <filesystem>
@@ -77,15 +77,18 @@ namespace {
     DEVINST node = deviceData.DevInst;
     do {
       std::array<wchar_t, MAX_DEVICE_ID_LEN> id {};
-      if (CM_Get_Device_IDW(node, id.data(), static_cast<ULONG>(id.size()), 0) == CR_SUCCESS) {
-        std::wstring_view instance(id.data());
-        if (const auto separator = instance.rfind(L'\\'); separator != instance.npos) {
-          instance = instance.substr(0, separator);
-          for (const std::wstring_view driver : {L"ROOT\\LIBVIRTUALHID", L"ROOT\\LIBVIRTUALHID_XBOX360", L"SWD\\LIBVIRTUALHID"}) {
-            if (CompareStringOrdinal(instance.data(), static_cast<int>(instance.size()), driver.data(), static_cast<int>(driver.size()), TRUE) == CSTR_EQUAL) {
-              return true;
-            }
-          }
+      if (CM_Get_Device_IDW(node, id.data(), static_cast<ULONG>(id.size()), 0) != CR_SUCCESS) {
+        continue;
+      }
+      const std::wstring_view instance(id.data());
+      const auto separator = instance.rfind(L'\\');
+      if (separator == std::wstring_view::npos) {
+        continue;
+      }
+      const auto enumerator = instance.substr(0, separator);
+      for (const std::wstring_view driver : {L"ROOT\\LIBVIRTUALHID", L"ROOT\\LIBVIRTUALHID_XBOX360", L"SWD\\LIBVIRTUALHID"}) {
+        if (CompareStringOrdinal(enumerator.data(), static_cast<int>(enumerator.size()), driver.data(), static_cast<int>(driver.size()), TRUE) == CSTR_EQUAL) {
+          return true;
         }
       }
     } while (CM_Get_Parent(&node, node, 0) == CR_SUCCESS);
@@ -175,7 +178,7 @@ namespace input {
       return true;
     }
 #if defined(SUNSHINE_DESKTOP) && defined(_WIN32)
-    return starts_with(path, "\\\\?\\") && is_windows_virtual_gamepad(path);
+    return starts_with(path, R"(\\?\)") && is_windows_virtual_gamepad(path);
 #elif defined(SUNSHINE_DESKTOP) && defined(__linux__)
     return is_linux_host_gamepad(path);
 #elif defined(SUNSHINE_DESKTOP) && defined(__APPLE__)
