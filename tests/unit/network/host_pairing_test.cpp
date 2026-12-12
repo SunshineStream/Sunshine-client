@@ -293,6 +293,8 @@ namespace {
            "</ExternalIP><ExternalPort>" + std::to_string(httpPort) + "</ExternalPort><HttpsPort>" + std::to_string(httpsPort) + "</HttpsPort><PairStatus>" + (paired ? "1" : "0") + "</PairStatus></root>";
   }
 
+  // Xbox uses lwIP sockets and its OpenSSL package omits the listener BIO APIs.
+#ifndef OPENSSL_NO_SOCK
   using LoopbackClock = std::chrono::steady_clock;
   using BioChain = std::unique_ptr<BIO, decltype(&BIO_free_all)>;
 
@@ -415,6 +417,7 @@ namespace {
     }
     return false;
   }
+#endif
 
   std::string make_pair_phase_response(std::string_view pairedValue, std::string_view tagName = {}, std::string_view tagValue = {}) {
     std::string response = "<root><paired>" + std::string(pairedValue) + "</paired>";
@@ -1345,6 +1348,37 @@ namespace {
     EXPECT_TRUE(handler.all_consumed());
   }
 
+  /** @brief A successful launch response received after cancellation does not publish a session. */
+  TEST(HostPairingTest, DiscardsLaunchResponseAfterCancellation) {
+    const auto identity = network::create_pairing_identity();
+    ASSERT_TRUE(network::is_valid_pairing_identity(identity));
+    std::atomic cancelRequested {false};
+    const auto serverInfo = make_server_info_xml(true, 47989U, 47990U);
+    const ScopedHostPairingHttpTestHandler handler([&cancelRequested, &serverInfo](const HostPairingHttpTestRequest &request, HostPairingHttpTestResponse *response, std::string *, const std::atomic<bool> *cancellation) {
+      EXPECT_EQ(cancellation, &cancelRequested);
+      response->statusCode = 200;
+      if (request.pathAndQuery.find("/serverinfo?") == 0U) {
+        response->body = serverInfo;
+        return true;
+      }
+
+      EXPECT_EQ(request.pathAndQuery.find("/launch?"), 0U);
+      EXPECT_TRUE(request.useTls);
+      cancelRequested.store(true);
+      response->body = "<root status_code=\"200\"><gamesession>1</gamesession><sessionUrl0>rtspenc://127.0.0.1:48010</sessionUrl0></root>";
+      return true;
+    });
+
+    network::StreamLaunchResult result {};
+    std::string error;
+    const network::StreamLaunchConfiguration configuration {101, 640, 480, 30, AUDIO_CONFIGURATION_STEREO, false, 6000, std::string(32, '1'), std::string(32, '2')};
+    EXPECT_FALSE(network::launch_or_resume_stream("127.0.0.1", 47989, identity, configuration, &result, &error, {{}, &cancelRequested}));
+    EXPECT_TRUE(cancelRequested.load());
+    EXPECT_EQ(error, "Pairing cancelled");
+    EXPECT_TRUE(result.rtspSessionUrl.empty());
+  }
+
+#ifndef OPENSSL_NO_SOCK
   /** @brief A cancelled launch returns while the TLS peer still holds its response open. */
   TEST(HostPairingTest, CancelsLaunchWhileReadingAnIncompleteTlsResponse) {
     const auto identity = network::create_pairing_identity();
@@ -1392,6 +1426,7 @@ namespace {
     EXPECT_EQ(error, "Pairing cancelled");
     EXPECT_TRUE(result.rtspSessionUrl.empty());
   }
+#endif
 
   TEST(HostPairingTest, QueryAppListMapsUnauthorizedHttpResponsesToTheUnpairedMessage) {
     ScriptedHostPairingHttpHandler handler({
