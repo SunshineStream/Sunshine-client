@@ -376,10 +376,9 @@ namespace {
       return {nullptr, &BIO_free_all};
     }
 
-    const auto responseSize = static_cast<int>(response.size());
-    if (retry_loopback_io(*connection, deadline, [bio = connection.get(), response, responseSize] {
-          return BIO_write(bio, response.data(), responseSize);
-        }) != responseSize) {
+    if (const auto responseSize = static_cast<int>(response.size()); retry_loopback_io(*connection, deadline, [bio = connection.get(), response, responseSize] {
+                                                                       return BIO_write(bio, response.data(), responseSize);
+                                                                     }) != responseSize) {
       connection.reset();
     }
     return connection;
