@@ -1507,7 +1507,7 @@ namespace {
    * @return True when the launch or resume request succeeded.
    */
   bool request_stream_on_host(HostStreamRequest &request) {
-    const SDL_ThreadFunction launch = [](void *context) {
+    const SDL_ThreadFunction launch = [](auto context) {
       auto &worker = *static_cast<HostStreamRequest *>(context);
       const auto &host = worker.target.host;
       const auto &address = host.activeAddress.empty() ? host.address : host.activeAddress;

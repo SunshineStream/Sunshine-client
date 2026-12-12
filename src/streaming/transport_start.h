@@ -12,6 +12,8 @@
 
 namespace streaming {
 
+  class FfmpegStreamBackend;
+
   /** @brief Callback configuration shared by attempts to start one stream. */
   struct StreamTransportCallbacks {
     CONNECTION_LISTENER_CALLBACKS listener {};  ///< Connection events and protocol logging.
@@ -26,12 +28,12 @@ namespace streaming {
      *
      * @param server Host information for this transport attempt.
      * @param configuration Requested stream configuration.
-     * @param mediaContext Backend context shared by the audio and video callbacks.
+     * @param mediaBackend Backend shared by the audio and video callbacks, or null for callbacks that need no backend.
      * @return Zero on success or the transport library's error code.
      */
-    int start(SERVER_INFORMATION &server, STREAM_CONFIGURATION &configuration, void *mediaContext) const {
+    int start(SERVER_INFORMATION &server, STREAM_CONFIGURATION &configuration, FfmpegStreamBackend *mediaBackend) const {
       auto attempt = *this;
-      return LiStartConnection(&server, &configuration, &attempt.listener, &attempt.video, &attempt.audio, mediaContext, 0, mediaContext, 0);
+      return LiStartConnection(&server, &configuration, &attempt.listener, &attempt.video, &attempt.audio, mediaBackend, 0, mediaBackend, 0);
     }
   };
 
