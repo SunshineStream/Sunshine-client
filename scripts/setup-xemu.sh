@@ -60,6 +60,16 @@ extract_archive() {
         return 0
     fi
 
+    # Git Bash can find GNU tar before the ZIP-capable tar shipped with Windows.
+    if is_windows; then
+        local windows_tar
+        windows_tar="$(cygpath -u "${SystemRoot:-${SYSTEMROOT:-C:/Windows}}")/System32/tar.exe"
+        if [[ -x "$windows_tar" ]]; then
+            "$windows_tar" -xf "$(to_native_path "$archive")" -C "$(to_native_path "$destination")"
+            return 0
+        fi
+    fi
+
     if command -v tar >/dev/null 2>&1; then
         tar -xf "$archive" -C "$destination"
         return 0
