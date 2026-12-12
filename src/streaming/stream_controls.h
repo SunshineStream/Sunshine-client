@@ -57,11 +57,12 @@ namespace streaming {
     StreamControls(const StreamControls &) = delete;
     StreamControls &operator=(const StreamControls &) = delete;
     /**
-     * @brief Adopt a controller and discover other devices.
+     * @brief Adopt an eligible controller and discover other input devices.
      * @param controller Owned SDL controller reference.
      * @param appVersion Normalized host appversion used to choose the controller capacity.
+     * @param localHost True when this stream connects to a host running on the same machine.
      */
-    void reset(SDL_Gamepad *controller, std::string_view appVersion);
+    void reset(SDL_Gamepad *controller, std::string_view appVersion, bool localHost);
     /**
      * @brief Apply persisted local-control preferences for this session.
      * @param screenshotDirectory Screenshot folder, or empty for the title-scoped default.
@@ -89,7 +90,7 @@ namespace streaming {
      */
     void invalidate_panel(FfmpegStreamBackend &backend);
     /**
-     * @brief Open a controller in the lowest free local slot.
+     * @brief Open an eligible controller in the lowest free local slot.
      * @param instance SDL gamepad instance ID.
      */
     void open_if_needed(SDL_JoystickID instance);
@@ -448,6 +449,14 @@ namespace streaming {
     input::StreamInput router_;  ///< Ordered event-thread host input.
     input::StreamMenu menu_;  ///< Local menu state.
     bool focused_ = true;  ///< Window focus state.
+    /**
+     * @brief Keep the local host's output devices out of the stream's input slots.
+     * @param instance SDL gamepad instance ID.
+     * @return True when this gamepad is eligible for forwarding.
+     */
+    bool accepts_gamepad(SDL_JoystickID instance) const;
+
+    bool localHost_ = false;  ///< This stream connects to a host on the client's machine.
     bool controllerSlotsSynchronized_ = false;  ///< The host has been told which controller slots are empty.
     std::int64_t mouseDevice_ = -1;  ///< Virtual mouse controller, or disabled.
     Uint32 lastTick_ = 0;  ///< Pointer integration clock.

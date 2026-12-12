@@ -275,6 +275,10 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
   SDL_SetAppMetadata("Sunshine", nullptr, "dev.lizardbyte.app.SunshineClient");
   // Route TV remotes to the same directional navigation as a keyboard.
   SDL_SetHint(SDL_HINT_TV_REMOTE_AS_JOYSTICK, "0");
+  #ifdef _WIN32
+  // Raw Input exposes native device paths for XInput-compatible controllers.
+  SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_RAWINPUT, "1", SDL_HINT_DEFAULT);
+  #endif
   #ifdef __ANDROID__
   SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
   #endif

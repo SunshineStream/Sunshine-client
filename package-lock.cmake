@@ -12,9 +12,16 @@
 # See https://github.com/LizardByte/.github/blob/master/renovate/README.md#cpm-package-lock for annotation instructions.
 
 # Use a fresh checkout when the upstream revision or a local patch changes.
-function(_sunshine_patched_source_dir out_var name revision patch)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patch}")
-    file(SHA256 "${patch}" patch_hash)
+function(_sunshine_patched_source_dir out_var name revision)
+    set(patch_hash "")
+    foreach(patch IN LISTS ARGN)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patch}")
+        file(SHA256 "${patch}" current_patch_hash)
+        string(APPEND patch_hash "${current_patch_hash}")
+    endforeach()
+    if(ARGC GREATER 4)
+        string(SHA256 patch_hash "${patch_hash}")
+    endif()
     string(SUBSTRING "${revision}" 0 12 revision_id)
     string(SUBSTRING "${patch_hash}" 0 12 patch_id)
     set(${out_var} "${FETCHCONTENT_BASE_DIR}/${name}-${revision_id}-${patch_id}-src" PARENT_SCOPE)
@@ -81,9 +88,12 @@ sunshine_declare_source_package(sdl3_image
 # renovate: datasource=github-tags depName=libsdl-org/SDL versioning=semver
 # extractVersion=^release-(?<version>\d+\.\d+\.\d+)$
 set(SDL3_VERSION 3.4.20)
-set(SDL3_STEAM_CONTROLLER_PATCH
+set(SDL3_PATCHES
         "${CMAKE_CURRENT_LIST_DIR}/cmake/patches/sdl3-steam-controller-trigger-clicks-and-haptics.patch")
-_sunshine_patched_source_dir(SDL3_PATCHED_SOURCE_DIR sdl3 "${SDL3_VERSION}" "${SDL3_STEAM_CONTROLLER_PATCH}")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    list(APPEND SDL3_PATCHES "${CMAKE_CURRENT_LIST_DIR}/cmake/patches/sdl3-iokit-joystick-path.patch")
+endif()
+_sunshine_patched_source_dir(SDL3_PATCHED_SOURCE_DIR sdl3 "${SDL3_VERSION}" ${SDL3_PATCHES})
 sunshine_declare_source_package(SDL3
         NAME SDL3
         VERSION ${SDL3_VERSION}
@@ -92,7 +102,7 @@ sunshine_declare_source_package(SDL3
         GIT_SHALLOW TRUE
         SOURCE_DIR "${SDL3_PATCHED_SOURCE_DIR}"
         GIT_CONFIG core.autocrlf=false
-        PATCHES "${SDL3_STEAM_CONTROLLER_PATCH}"
+        PATCHES ${SDL3_PATCHES}
         NO_CACHE YES
         UPDATE_DISCONNECTED YES
 )
