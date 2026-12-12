@@ -333,14 +333,14 @@ namespace {
 
     /** @copydoc network::SocketBioTransport::read_bytes */
     int read_bytes(char *buffer, int size) override {
-      return transfer(false, [&] {
+      return transfer(false, [this, buffer, size] {
         return static_cast<int>(recv(handle_, buffer, size, 0));
       });
     }
 
     /** @copydoc network::SocketBioTransport::write_bytes */
     int write_bytes(const char *buffer, int size) override {
-      return transfer(true, [&] {
+      return transfer(true, [this, buffer, size] {
         return static_cast<int>(send(handle_, buffer, size, 0));
       });
     }
@@ -2083,7 +2083,8 @@ namespace {
     const std::string request = build_http_get_request(address, port, pathAndQuery);
 
     std::string rawResponse;
-    const bool received = useTls ? execute_tls_http_get(io, request, {tlsClientIdentity, expectedTlsCertificatePem}, response == nullptr ? nullptr : &response->serverCertificateFingerprint, &rawResponse, errorMessage, cancelRequested) :
+    auto *const peerFingerprint = response == nullptr ? nullptr : &response->serverCertificateFingerprint;
+    const bool received = useTls ? execute_tls_http_get(io, request, {tlsClientIdentity, expectedTlsCertificatePem}, peerFingerprint, &rawResponse, errorMessage, cancelRequested) :
                                    execute_plain_http_get(io, request, &rawResponse, errorMessage, cancelRequested);
     if (pairing_cancel_requested(cancelRequested)) {
       return append_cancelled_pairing_error(errorMessage);

@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <cstdlib>
 #include <functional>
-#include <future>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -306,7 +305,7 @@ namespace {
    * @return The most recent result from the BIO operation.
    */
   template<typename Operation>
-  int retry_loopback_io(BIO &bio, LoopbackClock::time_point deadline, Operation operation) {
+  int retry_loopback_io(const BIO &bio, LoopbackClock::time_point deadline, Operation operation) {
     int result = operation();
     while (result <= 0 && BIO_should_retry(&bio) && LoopbackClock::now() < deadline) {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -324,7 +323,7 @@ namespace {
    */
   BioChain accept_loopback_request(BIO &listener, SSL_CTX *tlsContext, LoopbackClock::time_point deadline) {
     BioChain connection(nullptr, &BIO_free_all);
-    if (retry_loopback_io(listener, deadline, [&] {
+    if (retry_loopback_io(listener, deadline, [&listener] {
           return static_cast<int>(BIO_do_accept(&listener));
         }) <= 0) {
       return connection;
@@ -351,7 +350,7 @@ namespace {
     std::array<char, 1024> buffer {};
     std::string received;
     while (received.find("\r\n\r\n") == std::string::npos) {
-      const int count = retry_loopback_io(connection, deadline, [&] {
+      const int count = retry_loopback_io(connection, deadline, [&connection, &buffer] {
         return BIO_read(&connection, buffer.data(), static_cast<int>(buffer.size()));
       });
       if (count <= 0) {
@@ -360,6 +359,62 @@ namespace {
       received.append(buffer.data(), static_cast<std::size_t>(count));
     }
     return received;
+  }
+
+  /**
+   * @brief Accept one test-host request and send the specified response bytes.
+   * @param listener Bound BIO that accepts the incoming client.
+   * @param tls Optional TLS server credentials.
+   * @param deadline Test-host watchdog deadline.
+   * @param expectedPath Expected prefix of the HTTP request line.
+   * @param response Complete response or initial response fragment to send.
+   * @return The open connection after sending the response, or an empty chain on failure.
+   */
+  BioChain serve_loopback_request(BIO &listener, SSL_CTX *tls, LoopbackClock::time_point deadline, std::string_view expectedPath, std::string_view response) {
+    auto connection = accept_loopback_request(listener, tls, deadline);
+    if (connection == nullptr || read_loopback_request(*connection, deadline).find(expectedPath) != 0U) {
+      return {nullptr, &BIO_free_all};
+    }
+
+    const auto responseSize = static_cast<int>(response.size());
+    if (retry_loopback_io(*connection, deadline, [bio = connection.get(), response, responseSize] {
+          return BIO_write(bio, response.data(), responseSize);
+        }) != responseSize) {
+      connection.reset();
+    }
+    return connection;
+  }
+
+  /**
+   * @brief Serve host discovery and hold the launch response open until the client exits.
+   * @param listener Bound BIO that accepts the incoming client.
+   * @param tls TLS server credentials for authenticated requests.
+   * @param serverInfo HTTP response returned for the plain and encrypted server-info queries.
+   * @param cancelRequested Flag set after writing a fragment of the launch response.
+   * @param clientFinished Flag set after the client returns from launch.
+   * @return True when the client returns before the test host closes the launch connection.
+   */
+  bool serve_cancellable_launch(BIO &listener, SSL_CTX &tls, std::string_view serverInfo, std::atomic<bool> &cancelRequested, const std::atomic<bool> &clientFinished) {
+    using namespace std::chrono_literals;
+
+    const auto deadline = LoopbackClock::now() + 5s;
+    if (!serve_loopback_request(listener, nullptr, deadline, "GET /serverinfo?", serverInfo) || !serve_loopback_request(listener, &tls, deadline, "GET /serverinfo?", serverInfo)) {
+      return false;
+    }
+
+    constexpr std::string_view partialResponse = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n<root>";
+    if (const auto launchConnection = serve_loopback_request(listener, &tls, deadline, "GET /launch?", partialResponse); launchConnection != nullptr) {
+      // Give the client time to enter its next TLS read. Keep the connection
+      // alive through the watchdog to distinguish cancellation from EOF.
+      std::this_thread::sleep_for(100ms);
+      cancelRequested.store(true);
+      const auto closeDeadline = LoopbackClock::now() + 2s;
+      while (!clientFinished.load() && LoopbackClock::now() < closeDeadline) {
+        std::this_thread::sleep_for(5ms);
+      }
+      return clientFinished.load();
+    }
+    return false;
   }
 
   std::string make_pair_phase_response(std::string_view pairedValue, std::string_view tagName = {}, std::string_view tagValue = {}) {
@@ -1293,8 +1348,6 @@ namespace {
 
   /** @brief A cancelled launch returns while the TLS peer still holds its response open. */
   TEST(HostPairingTest, CancelsLaunchWhileReadingAnIncompleteTlsResponse) {
-    using namespace std::chrono_literals;
-
     const auto identity = network::create_pairing_identity();
     ASSERT_TRUE(network::is_valid_pairing_identity(identity));
     const std::unique_ptr<BIO, BioDeleter> certificateInput(BIO_new_mem_buf(identity.certificatePem.data(), static_cast<int>(identity.certificatePem.size())));
@@ -1316,51 +1369,26 @@ namespace {
     ASSERT_EQ(BIO_set_nbio_accept(listener.get(), 1), 1);
     ASSERT_EQ(BIO_set_nbio(listener.get(), 1), 1);
     ASSERT_EQ(BIO_do_accept(listener.get()), 1);
-    const char *portText = BIO_get_accept_port(listener.get());
+    const auto *portText = BIO_get_accept_port(listener.get());
     ASSERT_NE(portText, nullptr);
     const auto port = static_cast<uint16_t>(std::stoi(portText));
     ASSERT_NE(port, 0U);
     const std::string body = make_server_info_xml(true, port, port);
     const std::string serverInfo = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
 
-    std::atomic<bool> cancelRequested {false};
-    std::atomic<bool> clientFinished {false};
-    auto server = std::async(std::launch::async, [&] {
-      const auto deadline = LoopbackClock::now() + 5s;
-      const auto serve = [&](SSL_CTX *tls, std::string_view expectedPath, std::string_view response) {
-        auto connection = accept_loopback_request(*listener, tls, deadline);
-        if (connection == nullptr || read_loopback_request(*connection, deadline).find(expectedPath) != 0U || retry_loopback_io(*connection, deadline, [&] {
-                                                                                                                return BIO_write(connection.get(), response.data(), static_cast<int>(response.size()));
-                                                                                                              }) != static_cast<int>(response.size())) {
-          connection.reset();
-        }
-        return connection;
-      };
-      if (!serve(nullptr, "GET /serverinfo?", serverInfo) || !serve(tlsContext.get(), "GET /serverinfo?", serverInfo)) {
-        return false;
-      }
-      const auto launchConnection = serve(tlsContext.get(), "GET /launch?", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n<root>");
-      if (launchConnection == nullptr) {
-        return false;
-      }
-
-      // Give the client time to enter its next TLS read. Keep the socket open
-      // until that read returns or the watchdog proves cancellation was ignored.
-      std::this_thread::sleep_for(100ms);
-      cancelRequested.store(true);
-      const auto closeDeadline = LoopbackClock::now() + 2s;
-      while (!clientFinished.load() && LoopbackClock::now() < closeDeadline) {
-        std::this_thread::sleep_for(5ms);
-      }
-      return clientFinished.load();
-    });
-
     network::StreamLaunchResult result {};
     std::string error;
     const network::StreamLaunchConfiguration configuration {101, 640, 480, 30, AUDIO_CONFIGURATION_STEREO, false, 6000, std::string(32, '1'), std::string(32, '2')};
+    std::atomic cancelRequested {false};
+    std::atomic clientFinished {false};
+    bool finishedBeforeClose = false;
+    std::thread server([&listener, &tlsContext, &serverInfo, &cancelRequested, &clientFinished, &finishedBeforeClose] {
+      finishedBeforeClose = serve_cancellable_launch(*listener, *tlsContext, serverInfo, cancelRequested, clientFinished);
+    });
     const bool started = network::launch_or_resume_stream("127.0.0.1", port, identity, configuration, &result, &error, {{}, &cancelRequested});
     clientFinished.store(true);
-    EXPECT_TRUE(server.get()) << error;
+    server.join();
+    EXPECT_TRUE(finishedBeforeClose) << error;
     EXPECT_FALSE(started);
     EXPECT_EQ(error, "Pairing cancelled");
     EXPECT_TRUE(result.rtspSessionUrl.empty());
