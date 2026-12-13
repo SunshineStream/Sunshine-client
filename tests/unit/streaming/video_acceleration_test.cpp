@@ -31,15 +31,15 @@ TEST(VideoAccelerationTest, PacksStridedPlanesWithoutOverwritingPadding) {
 }
 
 /**
- * @brief Packing preserves every bit across wide blocks and a tail with unaligned planes and exact bounds.
+ * @brief Packing preserves every bit across wide blocks and a tail for either destination alignment.
  */
-TEST(VideoAccelerationTest, PacksWideRowsAndTailWithUnalignedStorage) {
+TEST(VideoAccelerationTest, PacksWideRowsAndTailWithBothDestinationAlignments) {
   constexpr int width = 66;
   constexpr int height = 3;
   constexpr int lumaPitch = 69;
   constexpr int chromaPitch = 35;
-  constexpr int outputPitch = 137;
-  constexpr std::size_t outputBytes = (height - 1) * outputPitch + width * 2;
+  constexpr int alignedPitch = 144;
+  constexpr int unalignedPitch = 137;
   std::array<std::uint8_t, 1 + (height - 1) * lumaPitch + width> y;
   std::array<std::uint8_t, 1 + chromaPitch + width / 2> u;
   std::array<std::uint8_t, 1 + chromaPitch + width / 2> v;
@@ -56,19 +56,23 @@ TEST(VideoAccelerationTest, PacksWideRowsAndTailWithUnalignedStorage) {
     {y.size() - 1, u.size() - 1, v.size() - 1},
     {lumaPitch, chromaPitch, chromaPitch},
   };
-  std::array<std::uint8_t, outputBytes + 2> output;
-  output.fill(0xcc);
-  auto expected = output;
-  for (int row = 0; row < height; ++row) {
-    for (int column = 0; column < width; ++column) {
-      const auto index = 1 + row * outputPitch + column * 2;
-      const auto &chroma = column % 2 == 0 ? u : v;
-      expected[index] = y[1 + row * lumaPitch + column];
-      expected[index + 1] = chroma[1 + (row / 2) * chromaPitch + column / 2];
+  for (const auto [offset, outputPitch] : std::array {std::pair {0, alignedPitch}, std::pair {1, unalignedPitch}}) {
+    SCOPED_TRACE(outputPitch);
+    alignas(16) std::array<std::uint8_t, (height - 1) * alignedPitch + width * 2 + 1> output;
+    output.fill(0xcc);
+    auto expected = output;
+    for (int row = 0; row < height; ++row) {
+      for (int column = 0; column < width; ++column) {
+        const auto index = offset + row * outputPitch + column * 2;
+        const auto &chroma = column % 2 == 0 ? u : v;
+        expected[index] = y[1 + row * lumaPitch + column];
+        expected[index + 1] = chroma[1 + (row / 2) * chromaPitch + column / 2];
+      }
     }
+    const auto outputBytes = (height - 1) * outputPitch + width * 2;
+    ASSERT_TRUE(streaming::pack_overlay_yuy2(frame, output.data() + offset, outputBytes, outputPitch));
+    EXPECT_EQ(output, expected);
   }
-  ASSERT_TRUE(streaming::pack_overlay_yuy2(frame, output.data() + 1, outputBytes, outputPitch));
-  EXPECT_EQ(output, expected);
 }
 
 /**

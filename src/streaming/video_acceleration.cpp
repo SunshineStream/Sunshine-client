@@ -11,6 +11,39 @@ namespace {
   constexpr int PACK_BLOCK_PAIRS = 16;  ///< YUY2 pairs staged for wide stores.
   constexpr int PACK_BLOCK_PIXELS = PACK_BLOCK_PAIRS * 2;  ///< Luma pixels covered by one block.
 
+  #if defined(__MMX__)
+  constexpr int PACK_MMX_PIXELS = 8;  ///< Luma pixels packed by two MMX stores.
+
+  /**
+   * @brief Pack eight pixels directly into an aligned YUY2 destination with MMX and SSE1.
+   *
+   * Use MMX unpack instructions to interleave the chroma bytes with luma. Use
+   * explicit instructions because current Clang MMX intrinsics can require SSE2.
+   * The caller restores the x87 state and orders the stores after the last block.
+   *
+   * @param y Eight accessible luma bytes.
+   * @param u Four accessible blue chroma bytes.
+   * @param v Four accessible red chroma bytes.
+   * @param output Sixteen accessible destination bytes at an eight-byte aligned address.
+   */
+  inline void pack_yuy2_mmx(const std::uint8_t *y, const std::uint8_t *u, const std::uint8_t *v, std::uint8_t *output) {
+    __asm__ volatile(
+      "movd (%[u]), %%mm0\n\t"
+      "movd (%[v]), %%mm1\n\t"
+      "punpcklbw %%mm1, %%mm0\n\t"
+      "movq (%[y]), %%mm1\n\t"
+      "movq %%mm1, %%mm2\n\t"
+      "punpcklbw %%mm0, %%mm1\n\t"
+      "punpckhbw %%mm0, %%mm2\n\t"
+      "movntq %%mm1, (%[out])\n\t"
+      "movntq %%mm2, 8(%[out])"
+      :
+      : [y] "r"(y), [u] "r"(u), [v] "r"(v), [out] "r"(output)
+      : "mm0", "mm1", "mm2", "memory"
+    );
+  }
+  #endif
+
   /**
    * @brief Pack thirty-two pixels into YUY2 and copy them with wide SSE1 stores.
    *
@@ -71,6 +104,10 @@ namespace streaming {
     if (!overlay_frame_error(frame).empty() || destination == nullptr || pitch < frame.width * 2 || capacity < static_cast<std::uint64_t>(frame.height - 1) * static_cast<unsigned int>(pitch) + static_cast<unsigned int>(frame.width * 2)) {
       return false;
     }
+#if defined(__MMX__) && defined(__SSE__) && (defined(__clang__) || defined(__GNUC__))
+    constexpr std::uintptr_t storeAlignment = 8;
+    const bool useMmx = frame.width >= PACK_MMX_PIXELS && reinterpret_cast<std::uintptr_t>(destination) % storeAlignment == 0 && pitch % static_cast<int>(storeAlignment) == 0;
+#endif
     for (int row = 0; row < frame.height; ++row) {
       const auto *y = luma + static_cast<std::size_t>(row) * frame.pitches[0];
       const auto *u = blueChroma + static_cast<std::size_t>(row / 2) * frame.pitches[1];
@@ -78,6 +115,13 @@ namespace streaming {
       auto *output = destination + static_cast<std::size_t>(row) * pitch;
       int column = 0;
 #if defined(__SSE__) && (defined(__clang__) || defined(__GNUC__))
+  #if defined(__MMX__)
+      if (useMmx) {
+        for (; column <= frame.width - PACK_MMX_PIXELS; column += PACK_MMX_PIXELS) {
+          pack_yuy2_mmx(y + column, u + column / 2, v + column / 2, output + column * 2);
+        }
+      }
+  #endif
       for (; column <= frame.width - PACK_BLOCK_PIXELS; column += PACK_BLOCK_PIXELS) {
         pack_yuy2_block(y + column, u + column / 2, v + column / 2, output + column * 2);
       }
@@ -89,6 +133,13 @@ namespace streaming {
         output[column * 2 + 3] = v[column / 2];
       }
     }
+#if defined(__MMX__) && defined(__SSE__) && (defined(__clang__) || defined(__GNUC__))
+    if (useMmx) {
+      __asm__ volatile("emms" : : : "memory");
+      // The caller can read the packed pixels to composite an overlay before scanout.
+      __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    }
+#endif
     return true;
   }
 
