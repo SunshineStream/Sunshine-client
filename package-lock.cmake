@@ -63,7 +63,7 @@ sunshine_declare_source_package(lucide
 # OpenSSL
 # renovate: datasource=github-tags depName=openssl/openssl
 # versioning=regex:^openssl-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
-set(OPENSSL_TAG openssl-4.1.0)
+set(OPENSSL_TAG openssl-4.1.1)
 string(REGEX REPLACE "^openssl-" "" OPENSSL_VERSION "${OPENSSL_TAG}")
 sunshine_declare_source_package(openssl
         NAME openssl
