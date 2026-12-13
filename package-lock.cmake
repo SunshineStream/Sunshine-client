@@ -52,7 +52,7 @@ sunshine_declare_source_package(mdns
 
 # Lucide SVG icons
 # renovate: datasource=github-tags depName=lucide-icons/lucide
-set(LUCIDE_VERSION 1.82.0)
+set(LUCIDE_VERSION 1.83.0)
 sunshine_declare_source_package(lucide
         NAME lucide
         VERSION ${LUCIDE_VERSION}
