@@ -146,6 +146,10 @@ namespace {
         return "auto";
       case app::VideoCodecSelection::h264:
         return "h264";
+      case app::VideoCodecSelection::hevc:
+        return "hevc";
+      case app::VideoCodecSelection::av1:
+        return "av1";
       case app::VideoCodecSelection::mpeg2:
         return "mpeg2";
       case app::VideoCodecSelection::h263p:
@@ -245,6 +249,18 @@ namespace {
     if (normalized == "h264" || normalized == "h.264") {
       if (selection != nullptr) {
         *selection = app::VideoCodecSelection::h264;
+      }
+      return true;
+    }
+    if (normalized == "hevc" || normalized == "h265" || normalized == "h.265") {
+      if (selection != nullptr) {
+        *selection = app::VideoCodecSelection::hevc;
+      }
+      return true;
+    }
+    if (normalized == "av1") {
+      if (selection != nullptr) {
+        *selection = app::VideoCodecSelection::av1;
       }
       return true;
     }

@@ -98,6 +98,8 @@ namespace app {
     preferMpeg2,  ///< Prefer advertised MPEG-2, with normal negotiation available as a fallback.
     autoDetect,  ///< Negotiate supported codecs using the shared modern-first preference order.
     h264,  ///< Request only H.264 video.
+    hevc,  ///< Request only HEVC/H.265 video.
+    av1,  ///< Request only AV1 video.
     mpeg2,  ///< Request only MPEG-2/H.262 video.
     h263p,  ///< Request only H.263+ video.
   };

@@ -756,6 +756,9 @@ namespace {
 #ifdef NXDK
     // PVIDEO owns pbkit while streaming, including when the CPU draws the startup dialog.
     auto *renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
+#elif defined(SUNSHINE_PLACEBO)
+    // Use software renderer to avoid conflicts with Vulkan/Metal when placebo is enabled
+    auto *renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
 #else
     auto *renderer = SDL_CreateRenderer(window, nullptr);
 #endif
@@ -873,6 +876,10 @@ namespace {
         return "MPEG-2/H.262";
       case app::VideoCodecSelection::h263p:
         return "H.263+";
+      case app::VideoCodecSelection::hevc:
+        return "HEVC/H.265";
+      case app::VideoCodecSelection::av1:
+        return "AV1";
     }
 
     return "Auto";
@@ -945,8 +952,19 @@ namespace {
     context->streamConfiguration.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
 #ifdef SUNSHINE_NATIVE_CLIENT
     int decoderFormats = streaming::FfmpegStreamBackend::available_video_formats();
-    if (streamParameters.videoCodec == app::VideoCodecSelection::h264) {
-      decoderFormats &= VIDEO_FORMAT_H264;
+    switch (streamParameters.videoCodec) {
+      case app::VideoCodecSelection::h264:
+        decoderFormats &= VIDEO_FORMAT_H264;
+        break;
+      case app::VideoCodecSelection::hevc:
+        decoderFormats &= VIDEO_FORMAT_H265;
+        break;
+      case app::VideoCodecSelection::av1:
+        decoderFormats &= VIDEO_FORMAT_AV1_MAIN8;
+        break;
+      default:
+        // autoDetect and others: use all available formats
+        break;
     }
     context->streamConfiguration.supportedVideoFormats = streaming::portable_video_formats(decoderFormats, launchResult.serverCodecModeSupport);
 #else
@@ -1245,7 +1263,12 @@ namespace {
     snapshot.videoPacketsRecovered = static_cast<int>(videoStats.packetCountFecRecovered);
     snapshot.videoPacketsLost = static_cast<int>(videoStats.packetCountFecFailed);
     snapshot.presentationPath = mediaBackend.presentation().presentation_path();
-    snapshot.decoderFeatures = mediaBackend.acceleration_report().cpuFeatures;
+    const auto &accel = mediaBackend.acceleration_report();
+    if (accel.hwDecoderName.empty()) {
+      snapshot.decoderFeatures = accel.cpuFeatures + " (software)";
+    } else {
+      snapshot.decoderFeatures = accel.hwDecoderName + " (hardware)";
+    }
     return snapshot;
   }
 

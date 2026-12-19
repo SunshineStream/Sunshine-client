@@ -92,6 +92,32 @@ namespace streaming {
     av_frame_unref(frame_);
     av_frame_move_ref(frame_, &source);
     view_ = view;
+    isHardware_ = false;
+    // Convert PTS from stream time_base (typically 90kHz for RTP) to microseconds
+    // If PTS is AV_NOPTS_VALUE or negative, use 0
+    ptsUs_ = (frame_->pts > 0) ? (frame_->pts * 1000000 / 90000) : 0;
+    return true;
+  }
+
+  bool FfmpegVideoFrame::take_hardware(AVFrame &source) {
+    if (source.hw_frames_ctx == nullptr || source.width <= 0 || source.height <= 0) {
+      return false;
+    }
+    if (!ensure_frame_allocated()) {
+      return false;
+    }
+    av_frame_unref(frame_);
+    av_frame_move_ref(frame_, &source);
+    // Create a minimal view with dimensions for hardware frames
+    view_ = {};
+    view_.width = frame_->width;
+    view_.height = frame_->height;
+    view_.matrix = overlay_matrix(frame_->colorspace);
+    view_.fullRange = frame_->color_range == AVCOL_RANGE_JPEG;
+    view_.interlaced = (frame_->flags & AV_FRAME_FLAG_INTERLACED) != 0;
+    isHardware_ = true;
+    // Convert PTS from stream time_base (typically 90kHz for RTP) to microseconds
+    ptsUs_ = (frame_->pts > 0) ? (frame_->pts * 1000000 / 90000) : 0;
     return true;
   }
 
@@ -110,6 +136,8 @@ namespace streaming {
       return false;
     }
     view_ = source.view_;
+    isHardware_ = source.isHardware_;
+    ptsUs_ = source.ptsUs_;
     return true;
   }
 
@@ -118,14 +146,30 @@ namespace streaming {
       av_frame_unref(frame_);
     }
     view_ = {};
+    isHardware_ = false;
+    ptsUs_ = 0;
   }
 
   void FfmpegVideoFrame::swap(FfmpegVideoFrame &other) noexcept {
     std::swap(frame_, other.frame_);
     std::swap(view_, other.view_);
+    std::swap(isHardware_, other.isHardware_);
+    std::swap(ptsUs_, other.ptsUs_);
   }
 
   const Yuv420FrameView &FfmpegVideoFrame::view() const noexcept {
     return view_;
+  }
+
+  AVFrame *FfmpegVideoFrame::av_frame() const noexcept {
+    return frame_;
+  }
+
+  bool FfmpegVideoFrame::is_hardware() const noexcept {
+    return isHardware_;
+  }
+
+  int64_t FfmpegVideoFrame::pts_us() const noexcept {
+    return ptsUs_;
   }
 }  // namespace streaming

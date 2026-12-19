@@ -106,16 +106,24 @@ namespace streaming {
       presentation = "No video frames were presented";
     } else if (!gpuPresentationRequested) {
       presentation = "Software presentation selected";
+    } else if (!gpuPresenterName.empty()) {
+      presentation = nullptr;  // Will add custom line below
     }
-    std::vector<std::string> lines {
-      presentation,
-      "GPU overlay: " + std::to_string(gpuFrames) + " frames | Software: " + std::to_string(softwareFrames) + " frames",
-    };
+    std::vector<std::string> lines;
+    if (presentation) {
+      lines.emplace_back(presentation);
+    } else if (!gpuPresenterName.empty()) {
+      lines.push_back("GPU presentation: " + gpuPresenterName);
+    }
+    lines.push_back("GPU overlay: " + std::to_string(gpuFrames) + " frames | Software: " + std::to_string(softwareFrames) + " frames");
     if (!fallbackReason.empty()) {
       lines.push_back("Reason: " + fallbackReason);
     }
-    lines.push_back("FFmpeg: " + cpuFeatures + (threaded ? " | Threading enabled" : " | THREADING DISABLED"));
-    lines.emplace_back("Video decoding: CPU");
+    if (hwDecoderName.empty()) {
+      lines.push_back("Video decoding: CPU (" + cpuFeatures + (threaded ? ", threaded)" : ", single-threaded)"));
+    } else {
+      lines.push_back("Video decoding: " + hwDecoderName);
+    }
     return lines;
   }
 }  // namespace streaming

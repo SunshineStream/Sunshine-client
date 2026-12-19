@@ -2,10 +2,14 @@ include("${CMAKE_CURRENT_LIST_DIR}/client-media.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/sdl3.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/lucide.cmake")
 
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+# Try to include libplacebo for GPU-accelerated presentation
+include("${CMAKE_CURRENT_LIST_DIR}/modules/GetPlacebo.cmake" OPTIONAL)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # Enable both languages before SDL registers its Objective-C sources.
     enable_language(OBJC OBJCXX)
-elseif(WIN32)
+endif()
+if(WIN32)
     enable_language(RC)
     if(SUNSHINE_HOST_TOOL_DIR AND CMAKE_RC_COMPILER MATCHES "windres[.]exe$")
         # windres runs a separate preprocessor, and CLion's build may lack MSYS2 on PATH.
@@ -80,6 +84,35 @@ target_include_directories(sunshine_client PRIVATE "${CMAKE_SOURCE_DIR}" "${toml
 target_link_libraries(sunshine_client PRIVATE
         SunshineClient::OpenSSL moonlight-common-c PkgConfig::SUNSHINE_CLIENT_FFMPEG
         SDL3::SDL3 SDL3_ttf::SDL3_ttf-static SDL3_image::SDL3_image-static)
+# Link libplacebo for GPU-accelerated presentation if available
+if(SUNSHINE_PLACEBO_AVAILABLE AND TARGET Placebo::Placebo)
+    target_link_libraries(sunshine_client PRIVATE Placebo::Placebo)
+    target_compile_definitions(sunshine_client PRIVATE SUNSHINE_PLACEBO)
+    # Add Metal interop for zero-copy VideoToolbox on macOS
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        target_sources(sunshine_client PRIVATE "${CMAKE_SOURCE_DIR}/src/streaming/metal_interop.mm")
+        set_source_files_properties("${CMAKE_SOURCE_DIR}/src/streaming/metal_interop.mm"
+                PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(sunshine_client PRIVATE "-framework Metal" "-framework CoreVideo")
+    endif()
+    # Link glslang libraries if available (required for libplacebo shader compilation)
+    if(DEFINED GLSLANG_ROOT AND EXISTS "${GLSLANG_ROOT}/lib/libglslang.a")
+        target_link_libraries(sunshine_client PRIVATE
+            "${GLSLANG_ROOT}/lib/libglslang.a"
+            "${GLSLANG_ROOT}/lib/libMachineIndependent.a"
+            "${GLSLANG_ROOT}/lib/libOSDependent.a"
+            "${GLSLANG_ROOT}/lib/libGenericCodeGen.a"
+            "${GLSLANG_ROOT}/lib/libSPIRV.a"
+            "${GLSLANG_ROOT}/lib/libglslang-default-resource-limits.a"
+            "${GLSLANG_ROOT}/lib/libSPIRV-Tools-opt.a"
+            "${GLSLANG_ROOT}/lib/libSPIRV-Tools.a"
+        )
+        message(STATUS "Sunshine client: linking glslang from ${GLSLANG_ROOT}")
+    endif()
+    message(STATUS "Sunshine client: libplacebo GPU presentation enabled")
+else()
+    message(STATUS "Sunshine client: libplacebo not available, using SDL presentation")
+endif()
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     CPMGetPackage(mdns)
     target_include_directories(sunshine_client SYSTEM PRIVATE "${mdns_SOURCE_DIR}")
@@ -118,6 +151,57 @@ if(APPLE)
                 -P "${CMAKE_CURRENT_LIST_DIR}/remove-legacy-brand-assets.cmake"
             COMMENT "Copy assets into the app bundle"
             VERBATIM)
+    # Bundle MoltenVK for portable Vulkan support on macOS
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND SUNSHINE_PLACEBO_AVAILABLE)
+        # Search for MoltenVK dylib in common locations
+        set(_moltenvk_dylib "")
+        set(_moltenvk_icd "")
+        
+        # Check VULKAN_SDK first (CI/standard install)
+        if(DEFINED ENV{VULKAN_SDK} AND EXISTS "$ENV{VULKAN_SDK}/lib/libMoltenVK.dylib")
+            set(_moltenvk_dylib "$ENV{VULKAN_SDK}/lib/libMoltenVK.dylib")
+            if(EXISTS "$ENV{VULKAN_SDK}/share/vulkan/icd.d/MoltenVK_icd.json")
+                set(_moltenvk_icd "$ENV{VULKAN_SDK}/share/vulkan/icd.d/MoltenVK_icd.json")
+            endif()
+        # Check Homebrew
+        elseif(EXISTS "/opt/homebrew/lib/libMoltenVK.dylib")
+            set(_moltenvk_dylib "/opt/homebrew/lib/libMoltenVK.dylib")
+            if(EXISTS "/opt/homebrew/share/vulkan/icd.d/MoltenVK_icd.json")
+                set(_moltenvk_icd "/opt/homebrew/share/vulkan/icd.d/MoltenVK_icd.json")
+            endif()
+        # Check local build tools directory
+        elseif(EXISTS "$ENV{HOME}/macos_build_tools/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib")
+            set(_moltenvk_dylib "$ENV{HOME}/macos_build_tools/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib")
+            set(_moltenvk_icd "$ENV{HOME}/macos_build_tools/MoltenVK/MoltenVK/dynamic/dylib/macOS/MoltenVK_icd.json")
+        endif()
+        
+        if(_moltenvk_dylib)
+            set(_vulkan_icd_dir "$<TARGET_BUNDLE_CONTENT_DIR:sunshine_client>/Resources/vulkan/icd.d")
+            if(_moltenvk_icd)
+                add_custom_command(TARGET sunshine_client POST_BUILD
+                        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_vulkan_icd_dir}"
+                        COMMAND "${CMAKE_COMMAND}" -E copy "${_moltenvk_dylib}" "${_moltenvk_icd}" "${_vulkan_icd_dir}/"
+                        # Fix the install name so the bundled dylib is found via @rpath
+                        COMMAND install_name_tool -id "@rpath/libMoltenVK.dylib" "${_vulkan_icd_dir}/libMoltenVK.dylib"
+                        # Update the executable to use the bundled dylib via @executable_path
+                        COMMAND install_name_tool -change "@rpath/libMoltenVK.dylib" "@executable_path/../Resources/vulkan/icd.d/libMoltenVK.dylib" "$<TARGET_FILE:sunshine_client>"
+                        COMMENT "Bundle MoltenVK for Vulkan support"
+                        VERBATIM)
+            else()
+                # Create a minimal ICD JSON if not found
+                add_custom_command(TARGET sunshine_client POST_BUILD
+                        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_vulkan_icd_dir}"
+                        COMMAND "${CMAKE_COMMAND}" -E copy "${_moltenvk_dylib}" "${_vulkan_icd_dir}/"
+                        COMMAND install_name_tool -id "@rpath/libMoltenVK.dylib" "${_vulkan_icd_dir}/libMoltenVK.dylib"
+                        COMMAND install_name_tool -change "@rpath/libMoltenVK.dylib" "@executable_path/../Resources/vulkan/icd.d/libMoltenVK.dylib" "$<TARGET_FILE:sunshine_client>"
+                        COMMENT "Bundle MoltenVK for Vulkan support"
+                        VERBATIM)
+            endif()
+            message(STATUS "Sunshine client: bundling MoltenVK from ${_moltenvk_dylib}")
+        else()
+            message(WARNING "MoltenVK dylib not found, Vulkan may not work at runtime")
+        endif()
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         install(TARGETS sunshine_client BUNDLE DESTINATION .)
         set(CPACK_GENERATOR DragNDrop)
