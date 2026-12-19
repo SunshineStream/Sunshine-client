@@ -567,47 +567,39 @@ namespace streaming {
     }
 
     // Prepare overlay data if available
-    const uint8_t *overlayPixels = nullptr;
-    int overlayWidth = 0;
-    int overlayHeight = 0;
-    OverlayRect overlayRect = {};
+    OverlayData overlay = {};
+    bool has_overlay = false;
     
     if (statisticsOverlay_.width() > 0 && statisticsOverlay_.height() > 0) {
       // argb_pixels() converts grayscale to ARGB if needed
       const auto &argb = statisticsOverlay_.argb_pixels();
       if (!argb.empty()) {
-        overlayPixels = argb.data();
-        overlayWidth = statisticsOverlay_.width();
-        overlayHeight = statisticsOverlay_.height();
-        
-        // Get the overlay position in screen coordinates
-        SDL_Rect destination = build_letterboxed_destination(screenWidth, screenHeight, renderFrame_.view().width, renderFrame_.view().height);
-        auto bounds = statisticsOverlay_.rectangle({destination.x, destination.y, destination.w, destination.h});
-        overlayRect.x = bounds.x;
-        overlayRect.y = bounds.y;
-        overlayRect.width = bounds.width;
-        overlayRect.height = bounds.height;
+        overlay.pixels = argb.data();
+        overlay.width = statisticsOverlay_.width();
+        overlay.height = statisticsOverlay_.height();
+        has_overlay = true;
       } else {
         // Try raw pixels for shared surfaces
         const uint8_t *rawPixels = statisticsOverlay_.raw_argb_pixels();
         if (rawPixels) {
-          overlayPixels = rawPixels;
-          overlayWidth = statisticsOverlay_.width();
-          overlayHeight = statisticsOverlay_.height();
-          
-          SDL_Rect destination = build_letterboxed_destination(screenWidth, screenHeight, renderFrame_.view().width, renderFrame_.view().height);
-          auto bounds = statisticsOverlay_.rectangle({destination.x, destination.y, destination.w, destination.h});
-          overlayRect.x = bounds.x;
-          overlayRect.y = bounds.y;
-          overlayRect.width = bounds.width;
-          overlayRect.height = bounds.height;
+          overlay.pixels = rawPixels;
+          overlay.width = statisticsOverlay_.width();
+          overlay.height = statisticsOverlay_.height();
+          has_overlay = true;
         }
+      }
+      
+      if (has_overlay) {
+        SDL_Rect destination = build_letterboxed_destination(screenWidth, screenHeight, renderFrame_.view().width, renderFrame_.view().height);
+        auto bounds = statisticsOverlay_.rectangle({destination.x, destination.y, destination.w, destination.h});
+        overlay.rect.x = bounds.x;
+        overlay.rect.y = bounds.y;
+        overlay.rect.width = bounds.width;
+        overlay.rect.height = bounds.height;
       }
     }
 
-    bool success = placeboPresenter_->present(avFrame, screenWidth, screenHeight, renderFrame_.pts_us(),
-                                               overlayPixels, overlayWidth, overlayHeight,
-                                               overlayPixels ? &overlayRect : nullptr);
+    bool success = placeboPresenter_->present(avFrame, has_overlay ? &overlay : nullptr);
     
     if (success) {
       overlayChanged_ = false;

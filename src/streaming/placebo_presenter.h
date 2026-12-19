@@ -26,6 +26,16 @@ namespace streaming {
   };
 
   /**
+   * @brief Optional overlay data for compositing.
+   */
+  struct OverlayData {
+    const uint8_t *pixels = nullptr;  ///< ARGB pixels (straight alpha, BGRA byte order).
+    int width = 0;                    ///< Texture width.
+    int height = 0;                   ///< Texture height.
+    OverlayRect rect = {};            ///< Position and size in output coordinates.
+  };
+
+  /**
    * @brief GPU-accelerated presenter using libplacebo with zero-copy hardware frame import.
    *
    * On macOS, uses Metal backend for direct CVPixelBuffer/VideoToolbox integration.
@@ -56,18 +66,10 @@ namespace streaming {
     /**
      * @brief Present a hardware-decoded frame with zero-copy GPU import.
      * @param frame AVFrame from FFmpeg, may be hardware (VideoToolbox/VAAPI/D3D11) or software.
-     * @param width Output width.
-     * @param height Output height.
-     * @param ptsUs Presentation timestamp in microseconds (stream time), 0 if unknown.
-     * @param overlayPixels Optional ARGB overlay pixels (straight alpha, BGRA byte order).
-     * @param overlayWidth Overlay texture width.
-     * @param overlayHeight Overlay texture height.
-     * @param overlayRect Position and size of overlay in output coordinates.
+     * @param overlay Optional overlay data for compositing, nullptr if none.
      * @return True if the frame was presented successfully.
      */
-    bool present(AVFrame *frame, int width, int height, int64_t ptsUs = 0,
-                 const uint8_t *overlayPixels = nullptr, int overlayWidth = 0, int overlayHeight = 0,
-                 const OverlayRect *overlayRect = nullptr);
+    bool present(AVFrame *frame, const OverlayData *overlay = nullptr);
 
     /**
      * @brief Release GPU resources and shutdown the presenter.

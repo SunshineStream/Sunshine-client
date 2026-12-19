@@ -12,6 +12,7 @@
 
 #include "src/streaming/placebo_presenter.h"
 #include "src/logging/logger.h"
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -71,7 +72,7 @@ namespace streaming {
 // ============================================================================
 
 struct ImportedFrame {
-    pl_tex tex[4] = {};
+    std::array<pl_tex, 4> tex = {};
     int num_planes = 0;
     
     void destroy(pl_gpu gpu) {
@@ -127,43 +128,28 @@ static bool apply_hdr_metadata(pl_frame *frame, const AVFrame *avframe) {
     bool is_hdr = false;
     
     // Check color primaries
-    switch (avframe->color_primaries) {
-        case AVCOL_PRI_BT2020:
-            frame->color.primaries = PL_COLOR_PRIM_BT_2020;
-            break;
-        case AVCOL_PRI_BT709:
-        default:
-            frame->color.primaries = PL_COLOR_PRIM_BT_709;
-            break;
+    if (avframe->color_primaries == AVCOL_PRI_BT2020) {
+        frame->color.primaries = PL_COLOR_PRIM_BT_2020;
+    } else {
+        frame->color.primaries = PL_COLOR_PRIM_BT_709;
     }
     
     // Check transfer characteristics (this determines if it's HDR)
-    switch (avframe->color_trc) {
-        case AVCOL_TRC_SMPTE2084:  // PQ (HDR10)
-            frame->color.transfer = PL_COLOR_TRC_PQ;
-            is_hdr = true;
-            break;
-        case AVCOL_TRC_ARIB_STD_B67:  // HLG
-            frame->color.transfer = PL_COLOR_TRC_HLG;
-            is_hdr = true;
-            break;
-        case AVCOL_TRC_BT709:
-        case AVCOL_TRC_IEC61966_2_1:  // sRGB
-        default:
-            frame->color.transfer = PL_COLOR_TRC_BT_1886;
-            break;
+    if (avframe->color_trc == AVCOL_TRC_SMPTE2084) {
+        frame->color.transfer = PL_COLOR_TRC_PQ;
+        is_hdr = true;
+    } else if (avframe->color_trc == AVCOL_TRC_ARIB_STD_B67) {
+        frame->color.transfer = PL_COLOR_TRC_HLG;
+        is_hdr = true;
+    } else {
+        frame->color.transfer = PL_COLOR_TRC_BT_1886;
     }
     
     // Check color space/matrix
-    switch (avframe->colorspace) {
-        case AVCOL_SPC_BT2020_NCL:
-        case AVCOL_SPC_BT2020_CL:
-            frame->repr.sys = PL_COLOR_SYSTEM_BT_2020_NC;
-            break;
-        case AVCOL_SPC_BT709:
-        default:
-            frame->repr.sys = PL_COLOR_SYSTEM_BT_709;
-            break;
+    if (avframe->colorspace == AVCOL_SPC_BT2020_NCL || avframe->colorspace == AVCOL_SPC_BT2020_CL) {
+        frame->repr.sys = PL_COLOR_SYSTEM_BT_2020_NC;
+    } else {
+        frame->repr.sys = PL_COLOR_SYSTEM_BT_709;
     }
     
     // Check color range
@@ -176,7 +162,7 @@ static bool apply_hdr_metadata(pl_frame *frame, const AVFrame *avframe) {
     // Extract mastering display metadata (HDR10 static metadata)
     AVFrameSideData *mdm_sd = av_frame_get_side_data(avframe, AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
     if (mdm_sd) {
-        const AVMasteringDisplayMetadata *mdm = 
+        auto *mdm = 
             reinterpret_cast<const AVMasteringDisplayMetadata*>(mdm_sd->data);
         
         if (mdm->has_luminance) {
@@ -206,7 +192,7 @@ static bool apply_hdr_metadata(pl_frame *frame, const AVFrame *avframe) {
     // Extract content light level (MaxCLL, MaxFALL)
     AVFrameSideData *cll_sd = av_frame_get_side_data(avframe, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
     if (cll_sd) {
-        const AVContentLightMetadata *cll = 
+        auto *cll = 
             reinterpret_cast<const AVContentLightMetadata*>(cll_sd->data);
         
         frame->color.hdr.max_cll = static_cast<float>(cll->MaxCLL);
@@ -327,7 +313,7 @@ static bool import_videotoolbox(pl_gpu gpu, MetalTextureCacheRef mtl_cache,
 
 #if HAVE_DMABUF
 static bool import_dmabuf(pl_gpu gpu, AVFrame *frame, ImportedFrame *out) {
-    const AVDRMFrameDescriptor *desc = 
+    auto *desc = 
         reinterpret_cast<const AVDRMFrameDescriptor*>(frame->data[0]);
     if (!desc) return false;
     
@@ -424,6 +410,23 @@ static bool setup_moltenvk_icd() {
 // Presenter Implementation
 // ============================================================================
 
+struct UploadTextures {
+    std::array<pl_tex, 4> tex = {};
+    int width = 0;
+    int height = 0;
+};
+
+struct OverlayTexture {
+    pl_tex tex = nullptr;
+    int width = 0;
+    int height = 0;
+};
+
+struct FrameStats {
+    uint64_t zero_copy = 0;
+    uint64_t uploaded = 0;
+};
+
 struct PlaceboPresenter::Impl {
     pl_log log = nullptr;
     pl_vk_inst vk_inst = nullptr;
@@ -432,29 +435,20 @@ struct PlaceboPresenter::Impl {
     pl_swapchain swapchain = nullptr;
     pl_renderer renderer = nullptr;
     
-    pl_tex upload_tex[4] = {};
-    int upload_width = 0;
-    int upload_height = 0;
+    UploadTextures upload = {};
+    OverlayTexture ovl_state = {};
+    FrameStats stats = {};
     
-    // Overlay texture for UI compositing
-    pl_tex overlay_tex = nullptr;
-    int overlay_tex_width = 0;
-    int overlay_tex_height = 0;
-    
-    // Cached format lookups (avoid repeated searches)
+    // Cached format lookups
     pl_fmt fmt_r8 = nullptr;
     pl_fmt fmt_rg8 = nullptr;
     
 #if HAVE_VIDEOTOOLBOX
     MetalTextureCacheRef mtl_cache = nullptr;
-    void* mtl_layer = nullptr;  // Our own CAMetalLayer to avoid SDL conflicts
+    void* mtl_layer = nullptr;
 #endif
     
     bool can_zero_copy = false;
-    uint64_t frames_zero_copy = 0;
-    uint64_t frames_uploaded = 0;
-    
-    // HDR state
     bool hdr_enabled = false;
     pl_color_space last_colorspace = {};
     
@@ -487,12 +481,12 @@ struct PlaceboPresenter::Impl {
         }
         
         if (vulkan && vulkan->gpu) {
-            for (auto &tex : upload_tex) {
+            for (auto &tex : upload.tex) {
                 if (tex) pl_tex_destroy(vulkan->gpu, &tex);
             }
-            if (overlay_tex) {
-                pl_tex_destroy(vulkan->gpu, &overlay_tex);
-                overlay_tex = nullptr;
+            if (ovl_state.tex) {
+                pl_tex_destroy(vulkan->gpu, &ovl_state.tex);
+                ovl_state.tex = nullptr;
             }
         }
         
@@ -591,17 +585,17 @@ struct PlaceboPresenter::Impl {
     }
     
     bool ensure_upload_tex(int w, int h, int num_planes, bool is_nv12) {
-        if (upload_tex[0] && upload_width == w && upload_height == h) return true;
+        if (upload.tex[0] && upload.width == w && upload.height == h) return true;
         
-        for (auto &tex : upload_tex) pl_tex_destroy(vulkan->gpu, &tex);
+        for (auto &tex : upload.tex) pl_tex_destroy(vulkan->gpu, &tex);
         
         // Use cached formats when available
         pl_fmt r8 = fmt_r8 ? fmt_r8 : pl_find_fmt(vulkan->gpu, PL_FMT_UNORM, 1, 8, 8, PL_FMT_CAP_SAMPLEABLE);
         pl_fmt rg8 = fmt_rg8 ? fmt_rg8 : find_rg8_format(vulkan->gpu);
         if (!r8 || (is_nv12 && !rg8)) return false;
         
-        int pw[] = {w, w/2, w/2, 0};
-        int ph[] = {h, h/2, h/2, 0};
+        std::array<int, 4> pw = {w, w/2, w/2, 0};
+        std::array<int, 4> ph = {h, h/2, h/2, 0};
         
         for (int i = 0; i < num_planes; i++) {
             struct pl_tex_params p = {0};
@@ -611,14 +605,14 @@ struct PlaceboPresenter::Impl {
             p.sampleable = true;
             p.host_writable = true;
             
-            upload_tex[i] = pl_tex_create(vulkan->gpu, &p);
-            if (!upload_tex[i]) {
-                for (int j = 0; j < i; j++) pl_tex_destroy(vulkan->gpu, &upload_tex[j]);
+            upload.tex[i] = pl_tex_create(vulkan->gpu, &p);
+            if (!upload.tex[i]) {
+                for (int j = 0; j < i; j++) pl_tex_destroy(vulkan->gpu, &upload.tex[j]);
                 return false;
             }
         }
-        upload_width = w;
-        upload_height = h;
+        upload.width = w;
+        upload.height = h;
         return true;
     }
     
@@ -632,7 +626,7 @@ struct PlaceboPresenter::Impl {
         
         for (int i = 0; i < num_planes; i++) {
             struct pl_tex_transfer_params p = {0};
-            p.tex = upload_tex[i];
+            p.tex = upload.tex[i];
             p.row_pitch = static_cast<size_t>(frame->linesize[i]);
             p.ptr = frame->data[i];
             if (!pl_tex_upload(vulkan->gpu, &p)) return false;
@@ -640,21 +634,253 @@ struct PlaceboPresenter::Impl {
         
         ImportedFrame imported;
         imported.num_planes = num_planes;
-        for (int i = 0; i < num_planes; i++) imported.tex[i] = upload_tex[i];
+        for (int i = 0; i < num_planes; i++) imported.tex[i] = upload.tex[i];
         
         build_pl_frame(out, imported, frame->width, frame->height, is_nv12);
-        ++frames_uploaded;
+        ++stats.uploaded;
+        return true;
+    }
+    
+    pl_fmt find_rgba_format() {
+        for (int i = 0; i < vulkan->gpu->num_formats; i++) {
+            auto f = vulkan->gpu->formats[i];
+            if (f->num_components == 4 && 
+                f->component_depth[0] == 8 && f->component_depth[1] == 8 &&
+                f->component_depth[2] == 8 && f->component_depth[3] == 8 &&
+                (f->caps & PL_FMT_CAP_SAMPLEABLE) && (f->caps & PL_FMT_CAP_HOST_READABLE)) {
+                return f;
+            }
+        }
+        for (int i = 0; i < vulkan->gpu->num_formats; i++) {
+            auto f = vulkan->gpu->formats[i];
+            if (f->num_components == 4 && 
+                f->component_depth[0] == 8 && f->component_depth[1] == 8 &&
+                f->component_depth[2] == 8 && f->component_depth[3] == 8 &&
+                (f->caps & PL_FMT_CAP_SAMPLEABLE)) {
+                return f;
+            }
+        }
+        return nullptr;
+    }
+    
+    bool ensure_overlay_tex(int w, int h) {
+        if (ovl_state.tex && ovl_state.width == w && ovl_state.height == h) {
+            return true;
+        }
+        if (ovl_state.tex) {
+            pl_tex_destroy(vulkan->gpu, &ovl_state.tex);
+            ovl_state.tex = nullptr;
+        }
+        auto rgba = find_rgba_format();
+        if (!rgba) return false;
+        
+        struct pl_tex_params tp = {0};
+        tp.w = w;
+        tp.h = h;
+        tp.format = rgba;
+        tp.sampleable = true;
+        tp.host_writable = true;
+        ovl_state.tex = pl_tex_create(vulkan->gpu, &tp);
+        if (ovl_state.tex) {
+            ovl_state.width = w;
+            ovl_state.height = h;
+        }
+        return ovl_state.tex != nullptr;
+    }
+    
+    bool upload_overlay(const OverlayData *overlay, pl_overlay *out_overlay, pl_overlay_part *out_part) {
+        if (!overlay || !overlay->pixels || overlay->width <= 0 || overlay->height <= 0) {
+            return false;
+        }
+        if (!ensure_overlay_tex(overlay->width, overlay->height)) return false;
+        
+        struct pl_tex_transfer_params tp = {0};
+        tp.tex = ovl_state.tex;
+        tp.row_pitch = static_cast<size_t>(overlay->width * 4);
+        // libplacebo's ptr is void* for historical reasons; upload doesn't modify the data
+        tp.ptr = const_cast<void*>(static_cast<const void*>(overlay->pixels));
+        if (!pl_tex_upload(vulkan->gpu, &tp)) return false;
+        
+        out_part->src = (pl_rect2df){0, 0, 
+            static_cast<float>(overlay->width), 
+            static_cast<float>(overlay->height)};
+        out_part->dst = (pl_rect2df){
+            static_cast<float>(overlay->rect.x), 
+            static_cast<float>(overlay->rect.y),
+            static_cast<float>(overlay->rect.x + overlay->rect.width), 
+            static_cast<float>(overlay->rect.y + overlay->rect.height)};
+        
+        *out_overlay = {};
+        out_overlay->tex = ovl_state.tex;
+        out_overlay->repr.sys = PL_COLOR_SYSTEM_RGB;
+        out_overlay->repr.levels = PL_COLOR_LEVELS_FULL;
+        out_overlay->repr.alpha = PL_ALPHA_PREMULTIPLIED;
+        out_overlay->coords = PL_OVERLAY_COORDS_DST_FRAME;
+        out_overlay->parts = out_part;
+        out_overlay->num_parts = 1;
+        return true;
+    }
+    
+    bool prepare_swapchain(pl_swapchain_frame *sf) {
+        pl_swapchain_swap_buffers(swapchain);
+        
+#if HAVE_VIDEOTOOLBOX
+        if (mtl_layer) {
+            mtl_resize_layer(mtl_layer, window);
+        }
+#endif
+        
+        int drawable_w, drawable_h;
+        SDL_GetWindowSizeInPixels(window, &drawable_w, &drawable_h);
+        if (!pl_swapchain_resize(swapchain, &drawable_w, &drawable_h)) {
+            return false;
+        }
+        
+        if (!pl_swapchain_start_frame(swapchain, sf)) {
+            return false;
+        }
+        
+#if HAVE_VIDEOTOOLBOX
+        // MoltenVK workaround: force drawable acquisition now
+        {
+            pl_frame target;
+            pl_frame_from_swapchain(&target, sf);
+            pl_render_image(renderer, nullptr, &target, &pl_render_fast_params);
+        }
+#endif
+        return true;
+    }
+    
+    bool prepare_source(AVFrame *frame, pl_frame *source, ImportedFrame *imported, bool *zero_copy) {
+        bool is_nv12 = false;
+        *zero_copy = false;
+        
+        if (try_import_hw(frame, imported, &is_nv12)) {
+            build_pl_frame(source, *imported, frame->width, frame->height, is_nv12);
+            *zero_copy = true;
+            ++stats.zero_copy;
+            return true;
+        }
+        
+        AVFrame *sw = frame;
+        AVFrame *tmp = nullptr;
+        bool ready = false;
+        
+        if (frame->hw_frames_ctx) {
+            tmp = av_frame_alloc();
+            if (av_hwframe_transfer_data(tmp, frame, 0) < 0) {
+                av_frame_free(&tmp);
+                return false;
+            }
+            sw = tmp;
+        }
+        
+        if (sw->format == AV_PIX_FMT_NV12 || sw->format == AV_PIX_FMT_YUV420P) {
+            ready = upload_frame(sw, source);
+        }
+        
+        av_frame_free(&tmp);
+        return ready;
+    }
+    
+    void update_colorspace(const pl_frame *source, bool is_hdr) {
+        if (pl_color_space_equal(&source->color, &last_colorspace)) {
+            return;
+        }
+        last_colorspace = source->color;
+        
+#if HAVE_VIDEOTOOLBOX
+        if (mtl_layer && is_hdr != hdr_enabled) {
+            hdr_enabled = is_hdr;
+            mtl_set_edr_enabled(mtl_layer, is_hdr, 0);
+            logging::info("placebo", is_hdr ? "HDR enabled (EDR)" : "SDR mode");
+        }
+        
+        if (pl_color_space_equal(&source->color, &pl_color_space_bt709)) {
+            pl_swapchain_colorspace_hint(swapchain, &pl_color_space_srgb);
+        } else {
+            pl_swapchain_colorspace_hint(swapchain, &source->color);
+        }
+#else
+        (void)is_hdr;
+        pl_swapchain_colorspace_hint(swapchain, &source->color);
+#endif
+    }
+    
+    void apply_letterbox(pl_frame *target, int src_w, int src_h) {
+        int target_w = static_cast<int>(target->crop.x1 - target->crop.x0);
+        int target_h = static_cast<int>(target->crop.y1 - target->crop.y0);
+        
+        float scale_x = static_cast<float>(target_w) / src_w;
+        float scale_y = static_cast<float>(target_h) / src_h;
+        float scale = (scale_x < scale_y) ? scale_x : scale_y;
+        
+        int dst_w = static_cast<int>(src_w * scale);
+        int dst_h = static_cast<int>(src_h * scale);
+        int offset_x = (target_w - dst_w) / 2;
+        int offset_y = (target_h - dst_h) / 2;
+        
+        target->crop.x0 = static_cast<float>(offset_x);
+        target->crop.y0 = static_cast<float>(offset_y);
+        target->crop.x1 = static_cast<float>(offset_x + dst_w);
+        target->crop.y1 = static_cast<float>(offset_y + dst_h);
+    }
+    
+    bool present_frame(AVFrame *frame, const OverlayData *overlay) {
+        if (!initialized || !frame) return false;
+        if (shutting_down.load(std::memory_order_acquire)) return false;
+        
+        pl_swapchain_frame sf;
+        if (!prepare_swapchain(&sf)) return false;
+        
+        pl_frame source = {0};
+        ImportedFrame imported;
+        bool zero_copy = false;
+        
+        if (!prepare_source(frame, &source, &imported, &zero_copy)) {
+            pl_swapchain_submit_frame(swapchain);
+            return false;
+        }
+        
+        bool is_hdr = apply_hdr_metadata(&source, frame);
+        update_colorspace(&source, is_hdr);
+        
+        pl_frame target;
+        pl_frame_from_swapchain(&target, &sf);
+        apply_letterbox(&target, frame->width, frame->height);
+        
+        pl_overlay pl_ovl = {0};
+        pl_overlay_part ovl_part = {0};
+        bool has_overlay = upload_overlay(overlay, &pl_ovl, &ovl_part);
+        
+        if (has_overlay) {
+            target.overlays = &pl_ovl;
+            target.num_overlays = 1;
+        }
+        
+        bool ok = pl_render_image(renderer, &source, &target, &pl_render_fast_params);
+        
+        if (zero_copy) {
+            imported.destroy(vulkan->gpu);
+        }
+        
+        if (!ok || !pl_swapchain_submit_frame(swapchain)) {
+            return false;
+        }
+        
         return true;
     }
 };
 
 static void log_cb(void *, pl_log_level level, const char *msg) {
-    switch (level) {
-        case PL_LOG_FATAL:
-        case PL_LOG_ERR:   logging::error("placebo", msg); break;
-        case PL_LOG_WARN:  logging::warn("placebo", msg); break;
-        case PL_LOG_INFO:  logging::info("placebo", msg); break;
-        default:           logging::debug("placebo", msg); break;
+    if (level == PL_LOG_FATAL || level == PL_LOG_ERR) {
+        logging::error("placebo", msg);
+    } else if (level == PL_LOG_WARN) {
+        logging::warn("placebo", msg);
+    } else if (level == PL_LOG_INFO) {
+        logging::info("placebo", msg);
+    } else {
+        logging::debug("placebo", msg);
     }
 }
 
@@ -769,259 +995,16 @@ bool PlaceboPresenter::is_active() const {
     return impl_ && impl_->initialized;
 }
 
-bool PlaceboPresenter::present(AVFrame *frame, int /*width*/, int /*height*/, int64_t /*ptsUs*/,
-                               const uint8_t *overlayPixels, int overlayWidth, int overlayHeight,
-                               const OverlayRect *overlayRect) {
-    if (!impl_->initialized || !frame) return false;
-    if (impl_->shutting_down.load(std::memory_order_acquire)) return false;
-    
-    // With FIFO present mode, the swapchain handles frame pacing via vsync.
-    // The swapchain blocks on pl_swapchain_start_frame when producing frames
-    // faster than display refresh rate, eliminating need for manual timing.
-    
-    // Wait for previous presents to finish BEFORE getting next swapchain frame
-    // This avoids blocking after render, reducing latency
-    pl_swapchain_swap_buffers(impl_->swapchain);
-    
-#if HAVE_VIDEOTOOLBOX
-    // Resize Metal layer if window size changed (e.g., fullscreen)
-    if (impl_->mtl_layer) {
-        mtl_resize_layer(impl_->mtl_layer, impl_->window);
-    }
-#endif
-    
-    // Handle swapchain resize after Metal layer is updated
-    int drawable_w, drawable_h;
-    SDL_GetWindowSizeInPixels(impl_->window, &drawable_w, &drawable_h);
-    if (!pl_swapchain_resize(impl_->swapchain, &drawable_w, &drawable_h)) {
-        return false;
-    }
-    
-    pl_swapchain_frame sf;
-    if (!pl_swapchain_start_frame(impl_->swapchain, &sf)) return false;
-    
-#if HAVE_VIDEOTOOLBOX
-    // MoltenVK workaround: force drawable acquisition now instead of lazily during render
-    // MoltenVK doesn't actually get a CAMetalDrawable until the swapchain frame is first
-    // modified. This causes unpredictable delays during the actual render. By rendering
-    // an empty frame immediately after start_frame, we move this wait to a predictable point.
-    {
-        pl_frame target;
-        pl_frame_from_swapchain(&target, &sf);
-        pl_render_image(impl_->renderer, nullptr, &target, &pl_render_fast_params);
-    }
-#endif
-    
-    pl_frame source = {0};
-    ImportedFrame imported;
-    bool is_nv12 = false;
-    bool ready = false;
-    bool zero_copy = false;
-    
-    // Try zero-copy import
-    if (impl_->try_import_hw(frame, &imported, &is_nv12)) {
-        build_pl_frame(&source, imported, frame->width, frame->height, is_nv12);
-        ready = true;
-        zero_copy = true;
-        ++impl_->frames_zero_copy;
-    }
-    
-    // Fallback: transfer to CPU and upload
-    if (!ready) {
-        AVFrame *sw = frame;
-        AVFrame *tmp = nullptr;
-        
-        if (frame->hw_frames_ctx) {
-            tmp = av_frame_alloc();
-            int err = av_hwframe_transfer_data(tmp, frame, 0);
-            if (err < 0) {
-                av_frame_free(&tmp);
-                pl_swapchain_submit_frame(impl_->swapchain);
-                return false;
-            }
-            sw = tmp;
-        }
-        
-        if (sw->format == AV_PIX_FMT_NV12 || sw->format == AV_PIX_FMT_YUV420P) {
-            ready = impl_->upload_frame(sw, &source);
-        }
-        
-        av_frame_free(&tmp);
-    }
-    
-    if (!ready) {
-        imported.destroy(impl_->vulkan->gpu);
-        pl_swapchain_submit_frame(impl_->swapchain);
-        return false;
-    }
-    
-    // Apply HDR metadata from AVFrame (color primaries, transfer, mastering display info)
-    bool is_hdr = apply_hdr_metadata(&source, frame);
-    
-    // Update swapchain colorspace hint if colorspace changed
-    if (!pl_color_space_equal(&source.color, &impl_->last_colorspace)) {
-        impl_->last_colorspace = source.color;
-        
-#if HAVE_VIDEOTOOLBOX
-        // On macOS, enable/disable EDR mode on the Metal layer
-        if (impl_->mtl_layer && is_hdr != impl_->hdr_enabled) {
-            impl_->hdr_enabled = is_hdr;
-            mtl_set_edr_enabled(impl_->mtl_layer, is_hdr, 0);  // 0 = BGR10A2 for HDR10/PQ
-            logging::info("placebo", is_hdr ? "HDR enabled (EDR)" : "SDR mode");
-        }
-        
-        // Set colorspace hint - for macOS BT.709 content, hint sRGB for proper display
-        if (pl_color_space_equal(&source.color, &pl_color_space_bt709)) {
-            pl_swapchain_colorspace_hint(impl_->swapchain, &pl_color_space_srgb);
-        } else {
-            pl_swapchain_colorspace_hint(impl_->swapchain, &source.color);
-        }
-#else
-        // On other platforms, just set the colorspace hint
-        pl_swapchain_colorspace_hint(impl_->swapchain, &source.color);
-#endif
-    }
-    
-    pl_frame target;
-    pl_frame_from_swapchain(&target, &sf);
-    
-    // Calculate letterboxed destination to maintain aspect ratio
-    int target_w = target.crop.x1 - target.crop.x0;
-    int target_h = target.crop.y1 - target.crop.y0;
-    int src_w = frame->width;
-    int src_h = frame->height;
-    
-    float scale_x = static_cast<float>(target_w) / src_w;
-    float scale_y = static_cast<float>(target_h) / src_h;
-    float scale = (scale_x < scale_y) ? scale_x : scale_y;
-    
-    int dst_w = static_cast<int>(src_w * scale);
-    int dst_h = static_cast<int>(src_h * scale);
-    int offset_x = (target_w - dst_w) / 2;
-    int offset_y = (target_h - dst_h) / 2;
-    
-    target.crop.x0 = static_cast<float>(offset_x);
-    target.crop.y0 = static_cast<float>(offset_y);
-    target.crop.x1 = static_cast<float>(offset_x + dst_w);
-    target.crop.y1 = static_cast<float>(offset_y + dst_h);
-    
-    // Build overlay if provided
-    pl_overlay overlay = {0};
-    pl_overlay_part overlay_part = {0};
-    bool has_overlay = false;
-    
-    if (overlayPixels && overlayWidth > 0 && overlayHeight > 0 && overlayRect) {
-        // Create or resize overlay texture
-        if (!impl_->overlay_tex || 
-            impl_->overlay_tex_width != overlayWidth || 
-            impl_->overlay_tex_height != overlayHeight) {
-            
-            if (impl_->overlay_tex) {
-                pl_tex_destroy(impl_->vulkan->gpu, &impl_->overlay_tex);
-            }
-            
-            // Find a suitable RGBA/BGRA format for the overlay
-            pl_fmt rgba = nullptr;
-            for (int i = 0; i < impl_->vulkan->gpu->num_formats; i++) {
-                pl_fmt f = impl_->vulkan->gpu->formats[i];
-                if (f->num_components == 4 && 
-                    f->component_depth[0] == 8 && 
-                    f->component_depth[1] == 8 &&
-                    f->component_depth[2] == 8 &&
-                    f->component_depth[3] == 8 &&
-                    (f->caps & PL_FMT_CAP_SAMPLEABLE) &&
-                    (f->caps & PL_FMT_CAP_HOST_READABLE)) {
-                    rgba = f;
-                    break;
-                }
-            }
-            
-            if (!rgba) {
-                // Try without HOST_READABLE requirement
-                for (int i = 0; i < impl_->vulkan->gpu->num_formats; i++) {
-                    pl_fmt f = impl_->vulkan->gpu->formats[i];
-                    if (f->num_components == 4 && 
-                        f->component_depth[0] == 8 && 
-                        f->component_depth[1] == 8 &&
-                        f->component_depth[2] == 8 &&
-                        f->component_depth[3] == 8 &&
-                        (f->caps & PL_FMT_CAP_SAMPLEABLE)) {
-                        rgba = f;
-                        break;
-                    }
-                }
-            }
-            
-            if (rgba) {
-                struct pl_tex_params tp = {0};
-                tp.w = overlayWidth;
-                tp.h = overlayHeight;
-                tp.format = rgba;
-                tp.sampleable = true;
-                tp.host_writable = true;
-                impl_->overlay_tex = pl_tex_create(impl_->vulkan->gpu, &tp);
-                impl_->overlay_tex_width = overlayWidth;
-                impl_->overlay_tex_height = overlayHeight;
-            }
-        }
-        
-        if (impl_->overlay_tex) {
-            // Upload overlay pixels (BGRA format, premultiplied alpha)
-            struct pl_tex_transfer_params tp = {0};
-            tp.tex = impl_->overlay_tex;
-            tp.row_pitch = static_cast<size_t>(overlayWidth * 4);
-            tp.ptr = const_cast<void*>(static_cast<const void*>(overlayPixels));
-            
-            if (pl_tex_upload(impl_->vulkan->gpu, &tp)) {
-                // Set up overlay for compositing
-                overlay_part.src = (pl_rect2df){0, 0, 
-                    static_cast<float>(overlayWidth), static_cast<float>(overlayHeight)};
-                overlay_part.dst = (pl_rect2df){
-                    static_cast<float>(overlayRect->x), static_cast<float>(overlayRect->y),
-                    static_cast<float>(overlayRect->x + overlayRect->width), 
-                    static_cast<float>(overlayRect->y + overlayRect->height)};
-                
-                overlay.tex = impl_->overlay_tex;
-                overlay.repr.sys = PL_COLOR_SYSTEM_RGB;
-                overlay.repr.levels = PL_COLOR_LEVELS_FULL;
-                overlay.repr.alpha = PL_ALPHA_PREMULTIPLIED;
-                overlay.coords = PL_OVERLAY_COORDS_DST_FRAME;
-                overlay.parts = &overlay_part;
-                overlay.num_parts = 1;
-                has_overlay = true;
-            }
-        }
-    }
-    
-    struct pl_render_params rp = pl_render_fast_params;
-    
-    // Add overlay to target frame
-    if (has_overlay) {
-        target.overlays = &overlay;
-        target.num_overlays = 1;
-    }
-    
-    bool ok = pl_render_image(impl_->renderer, &source, &target, &rp);
-    
-    if (zero_copy) {
-        imported.destroy(impl_->vulkan->gpu);
-    }
-    
-    if (!ok || !pl_swapchain_submit_frame(impl_->swapchain)) {
-        return false;
-    }
-    
-    // Note: swap_buffers is called at the START of next frame, not here
-    // This reduces latency by not blocking after rendering
-    return true;
+bool PlaceboPresenter::present(AVFrame *frame, const OverlayData *overlay) {
+    return impl_->present_frame(frame, overlay);
 }
 
 void PlaceboPresenter::shutdown() {
     if (impl_) {
-        if (impl_->frames_zero_copy || impl_->frames_uploaded) {
+        if (impl_->stats.zero_copy || impl_->stats.uploaded) {
             logging::info("placebo", "Frames: " + 
-                std::to_string(impl_->frames_zero_copy) + " zero-copy, " +
-                std::to_string(impl_->frames_uploaded) + " uploaded");
+                std::to_string(impl_->stats.zero_copy) + " zero-copy, " +
+                std::to_string(impl_->stats.uploaded) + " uploaded");
         }
         impl_->shutdown();
     }
