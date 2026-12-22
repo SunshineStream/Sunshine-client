@@ -34,6 +34,28 @@ public:
   }};  ///< Router under test.
 };
 
+/** @brief Releasing a trigger click resumes gameplay with the player's hands still on the grips. */
+TEST_F(StreamInputTest, ResumesAfterCaptureWithSteamGripContact) {
+  ASSERT_EQ(router.connect(10), 0);
+  router.set_captured(true);
+  router.set_captured(false);
+  packets.clear();
+
+  constexpr int contacts = STEAM_LEFT_GRIP_TOUCH_FLAG | STEAM_RIGHT_STICK_TOUCH_FLAG;
+  router.controller(10, {contacts | STEAM_LEFT_TRIGGER_CLICK_FLAG});
+  EXPECT_TRUE(packets.empty());
+
+  router.controller(10, {contacts});
+  ASSERT_EQ(packets.size(), 1U);
+  EXPECT_EQ(packets.back().controller.buttonFlags, contacts);
+  router.controller(10, {contacts | STEAM_LEFT_TRIGGER_CLICK_FLAG});
+  EXPECT_EQ(packets.back().controller.buttonFlags, contacts | STEAM_LEFT_TRIGGER_CLICK_FLAG);
+  router.controller(10, {contacts | STEAM_RIGHT_TRIGGER_CLICK_FLAG});
+  EXPECT_EQ(packets.back().controller.buttonFlags, contacts | STEAM_RIGHT_TRIGGER_CLICK_FLAG);
+  router.controller(10, {contacts});
+  EXPECT_EQ(packets.back().controller.buttonFlags, contacts);
+}
+
 /**
  * @brief All 16 Sunshine slots arrive independently and a removed slot is reused without shifting players.
  */

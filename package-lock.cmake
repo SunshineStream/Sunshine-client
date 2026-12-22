@@ -132,12 +132,11 @@ sunshine_declare_source_package(tomlplusplus
 )
 
 # moonlight-common-c
-# renovate: datasource=git-refs depName=moonlight-stream/moonlight-common-c
-# ref=master
-set(MOONLIGHT_COMMON_C_COMMIT b4ee1cea3d19e13c0b37c26585e6b1ee174effcb)
+# Pin the fork's controller protocol until moonlight-stream/moonlight-common-c#156 lands upstream.
+set(MOONLIGHT_COMMON_C_COMMIT ba82a14f268a9575abf6b465c6bdbb1f31b6f908)
 CPMDeclarePackage(moonlight-common-c
         NAME moonlight-common-c
-        GIT_REPOSITORY https://github.com/moonlight-stream/moonlight-common-c.git
+        GIT_REPOSITORY https://github.com/ReenigneArcher/moonlight-common-c.git
         GIT_TAG ${MOONLIGHT_COMMON_C_COMMIT}
         GIT_SUBMODULES enet nanors
         EXCLUDE_FROM_ALL YES
