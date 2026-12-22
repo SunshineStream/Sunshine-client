@@ -21,7 +21,6 @@ jobs:
           - Linux-aarch64
           - Linux-x86_64
           - macOS-arm64
-          - macOS-x86_64
           - Windows-AMD64
           - Windows-ARM64
           - Xbox-guest-xemu-Linux
