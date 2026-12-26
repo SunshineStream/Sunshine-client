@@ -194,6 +194,12 @@ namespace streaming {
      */
     const std::vector<std::uint8_t> &argb_pixels();
     /**
+     * @brief Get raw pixel pointer for GPU upload (handles shared surfaces).
+     *
+     * @return Pointer to BGRA pixels, or nullptr if no overlay.
+     */
+    const std::uint8_t *raw_argb_pixels() const;
+    /**
      * @brief Write straight ARGB directly into a locked SDL texture region.
      * @param region Source rectangle in the panel.
      * @param pixels Destination address at the first pixel of the locked region.

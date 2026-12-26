@@ -806,7 +806,8 @@ namespace streaming {
       }
     }
 
-    const bool presented = presentation_.present(renderer, screenWidth, screenHeight, newFrame);
+    SDL_Window *window = SDL_GetRenderWindow(renderer);
+    const bool presented = presentation_.present(window, renderer, screenWidth, screenHeight, newFrame);
     if (presented && acceleration_.gpuFrames + acceleration_.softwareFrames > before) {
       statistics_.presented(PltGetMicroseconds() - started);
     }
@@ -823,12 +824,37 @@ namespace streaming {
     acceleration_ = {};
     acceleration_.gpuPresentationRequested = presentation_.gpu_presentation_enabled();
     statistics_.reset();
+    
+    // Detect CPU SIMD features for FFmpeg optimizations
     const int cpuFlags = av_get_cpu_flags();
-    if ((cpuFlags & AV_CPU_FLAG_SSE) != 0) {
-      acceleration_.cpuFeatures = "MMX/SSE";
+#if defined(__aarch64__) || defined(_M_ARM64)
+    // ARM64: Check for NEON (always available on ARM64)
+    acceleration_.cpuFeatures = "ARM64 NEON";
+#elif defined(__arm__) || defined(_M_ARM)
+    // ARM32: Check for NEON
+    if ((cpuFlags & AV_CPU_FLAG_NEON) != 0) {
+      acceleration_.cpuFeatures = "ARM NEON";
     } else {
-      acceleration_.cpuFeatures = (cpuFlags & AV_CPU_FLAG_MMX) != 0 ? "MMX" : "Scalar";
+      acceleration_.cpuFeatures = "ARM";
     }
+#else
+    // x86/x64: Check for SSE/AVX
+    if ((cpuFlags & AV_CPU_FLAG_AVX2) != 0) {
+      acceleration_.cpuFeatures = "AVX2";
+    } else if ((cpuFlags & AV_CPU_FLAG_AVX) != 0) {
+      acceleration_.cpuFeatures = "AVX";
+    } else if ((cpuFlags & AV_CPU_FLAG_SSE4) != 0) {
+      acceleration_.cpuFeatures = "SSE4";
+    } else if ((cpuFlags & AV_CPU_FLAG_SSSE3) != 0) {
+      acceleration_.cpuFeatures = "SSSE3";
+    } else if ((cpuFlags & AV_CPU_FLAG_SSE) != 0) {
+      acceleration_.cpuFeatures = "SSE";
+    } else if ((cpuFlags & AV_CPU_FLAG_MMX) != 0) {
+      acceleration_.cpuFeatures = "MMX";
+    } else {
+      acceleration_.cpuFeatures = "Scalar";
+    }
+#endif
     acceleration_.threaded = std::string(avcodec_configuration()).find("--enable-w32threads") != std::string::npos;
 
     VideoCodecSelection codecSelection;
@@ -904,10 +930,12 @@ namespace streaming {
 #ifdef SUNSHINE_NATIVE_CLIENT
     if (hardware != nullptr) {
       video_.softwareFallback = softwareCodec;
+      acceleration_.hwDecoderName = hardware;
       logging::info("stream", std::string("Opened FFmpeg ") + video_.codecName + " with " + hardware + " acceleration");
       return 0;
     }
 #endif
+    acceleration_.hwDecoderName.clear();
     logging::info("stream", std::string("Using FFmpeg ") + video_.codecName + " software decoding");
     return 0;
   }
@@ -925,6 +953,7 @@ namespace streaming {
     }
     avcodec_free_context(&video_.codecContext);
     video_.codecContext = replacement;
+    acceleration_.hwDecoderName.clear();
     logging::warn("stream", std::string("Switched ") + video_.codecName + " decoding to software");
   }
 #endif
@@ -1103,7 +1132,14 @@ namespace streaming {
   }
 
   bool FfmpegStreamBackend::publish_video_frame(AVFrame &frameToPresent) {
-    if (!video_.decodeFrame.take(frameToPresent)) {
+    // Try to take as hardware frame first (for zero-copy), fall back to software
+    bool taken = false;
+    if (frameToPresent.hw_frames_ctx != nullptr) {
+      taken = video_.decodeFrame.take_hardware(frameToPresent);
+    } else {
+      taken = video_.decodeFrame.take(frameToPresent);
+    }
+    if (!taken) {
       return false;
     }
     {
@@ -1138,13 +1174,24 @@ namespace streaming {
       }
 
 #ifdef SUNSHINE_NATIVE_CLIENT
-      if (const int transfer = read_hardware_frame(*video_.decodedFrame, *video_.convertedFrame); transfer < 0) {
-        fallback_to_software_decoder();
-        return transfer;
+      // Check if we can use zero-copy hardware presentation
+      const bool canUseHardwarePresentation = presentation_.supports_hardware_frames() && 
+                                               video_.decodedFrame->hw_frames_ctx != nullptr;
+      
+      if (!canUseHardwarePresentation) {
+        // Fall back to CPU transfer when zero-copy is not available
+        if (const int transfer = read_hardware_frame(*video_.decodedFrame, *video_.convertedFrame); transfer < 0) {
+          fallback_to_software_decoder();
+          return transfer;
+        }
       }
 #endif
       AVFrame *frameToPresent = video_.decodedFrame;
-      if (video_.decodedFrame->format != AV_PIX_FMT_YUV420P) {
+      
+      // For hardware frames going to zero-copy path, skip format conversion
+      const bool isHardwareZeroCopy = frameToPresent->hw_frames_ctx != nullptr;
+      
+      if (!isHardwareZeroCopy && video_.decodedFrame->format != AV_PIX_FMT_YUV420P) {
         if (const int converted = convert_video_frame(*video_.decodedFrame, *video_.convertedFrame, video_.scaleContext); converted < 0) {
           av_frame_unref(video_.decodedFrame);
           return converted;

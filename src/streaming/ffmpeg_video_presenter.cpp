@@ -24,6 +24,14 @@ extern "C" {
 #include "src/logging/logger.h"
 #include "src/ui/sdl_render.h"
 
+#ifdef SUNSHINE_PLACEBO
+#include "src/streaming/placebo_presenter.h"
+extern "C" {
+  #include <libavutil/frame.h>
+  #include <libavutil/pixfmt.h>
+}
+#endif
+
 namespace {
   /**
    * @brief Compute a centered destination rectangle that preserves aspect ratio.
@@ -110,6 +118,15 @@ namespace streaming {
     return gpuPresentationEnabled_;
   }
 
+  bool FfmpegVideoPresenter::supports_hardware_frames() const {
+#ifdef SUNSHINE_PLACEBO
+    // Zero-copy is available when placebo/Vulkan is enabled
+    return gpuPresentationEnabled_ && !placeboFailed_;
+#else
+    return false;
+#endif
+  }
+
   void FfmpegVideoPresenter::swap_queued_frame(FfmpegVideoFrame &queuedFrame) {
     renderFrame_.swap(queuedFrame);
   }
@@ -118,8 +135,8 @@ namespace streaming {
     return renderFrame_;
   }
 
-  bool FfmpegVideoPresenter::present(SDL_Renderer *renderer, int screenWidth, int screenHeight, bool newFrame) {
-    const bool presented = render_video_frame(renderer, screenWidth, screenHeight, newFrame);
+  bool FfmpegVideoPresenter::present(SDL_Window *window, SDL_Renderer *renderer, int screenWidth, int screenHeight, bool newFrame) {
+    const bool presented = render_video_frame(window, renderer, screenWidth, screenHeight, newFrame);
     if (presented) {
       overlayChanged_ = false;
     }
@@ -127,6 +144,13 @@ namespace streaming {
   }
 
   void FfmpegVideoPresenter::reset() {
+#ifdef SUNSHINE_PLACEBO
+    if (placeboPresenter_) {
+      placeboPresenter_->shutdown();
+      placeboPresenter_.reset();
+    }
+    placeboFailed_ = false;
+#endif
 #ifdef NXDK
     stop_video_presentation();
 #endif
@@ -163,6 +187,11 @@ namespace streaming {
   }
 
   std::string FfmpegVideoPresenter::presentation_path() const {
+#ifdef SUNSHINE_PLACEBO
+    if (placeboPresenter_ && placeboPresenter_->is_active()) {
+      return placeboPresenter_->backend_name();
+    }
+#endif
 #ifdef NXDK
     if (presenter_.active()) {
       return "GPU";
@@ -254,11 +283,23 @@ namespace streaming {
   }
 #endif
 
-  bool FfmpegVideoPresenter::render_video_frame(SDL_Renderer *renderer, int screenWidth, int screenHeight, bool newFrame) {
+  bool FfmpegVideoPresenter::render_video_frame(SDL_Window *window, SDL_Renderer *renderer, int screenWidth, int screenHeight, bool newFrame) {
     const auto &frame = renderFrame_.view();
     if (frame.width <= 0 || frame.height <= 0) {
       return false;
     }
+
+#ifdef SUNSHINE_PLACEBO
+    // Try libplacebo/Vulkan presentation first for lowest latency
+    if (gpuPresentationEnabled_ && !placeboFailed_ && window != nullptr) {
+      if (render_placebo_video_frame(window, screenWidth, screenHeight, newFrame)) {
+        if (newFrame) {
+          ++acceleration_.gpuFrames;
+        }
+        return true;
+      }
+    }
+#endif
 
     const SDL_Rect destination = build_letterboxed_destination(screenWidth, screenHeight, frame.width, frame.height);
 #ifdef NXDK
@@ -491,6 +532,80 @@ namespace streaming {
     statisticsOverlay_.draw_rgb(framebuffer, framebufferSize, framebufferPitch, videoMode.width, videoMode.height, videoMode.bpp, videoArea);
     saveIndicatorOverlay_.draw_rgb(framebuffer, framebufferSize, framebufferPitch, videoMode.width, videoMode.height, videoMode.bpp, videoArea);
     return softwareScanout_.present();
+  }
+#endif
+
+#ifdef SUNSHINE_PLACEBO
+  bool FfmpegVideoPresenter::render_placebo_video_frame(SDL_Window *window, int screenWidth, int screenHeight, bool newFrame) {
+    // Initialize presenter lazily on first use
+    if (!placeboPresenter_) {
+      placeboPresenter_ = std::make_unique<PlaceboPresenter>();
+      if (!placeboPresenter_->initialize(window)) {
+        logging::warn("stream", "libplacebo initialization failed; falling back to SDL");
+        placeboPresenter_.reset();
+        placeboFailed_ = true;
+        acceleration_.record_fallback("libplacebo/Vulkan initialization failed");
+        return false;
+      }
+      acceleration_.gpuPresenterName = placeboPresenter_->backend_name();
+      logging::info("stream", "GPU presentation active: " + acceleration_.gpuPresenterName);
+    }
+
+    if (!placeboPresenter_->is_active()) {
+      return false;
+    }
+
+    // Skip presentation if nothing changed
+    if (!newFrame && !overlayChanged_) {
+      return true;
+    }
+
+    // Get the underlying AVFrame - may be hardware (VideoToolbox) or software (YUV420P)
+    AVFrame *avFrame = renderFrame_.av_frame();
+    if (!avFrame) {
+      return false;
+    }
+
+    // Prepare overlay data if available
+    OverlayData overlay = {};
+    bool has_overlay = false;
+    
+    if (statisticsOverlay_.width() > 0 && statisticsOverlay_.height() > 0) {
+      // argb_pixels() converts grayscale to ARGB if needed
+      const auto &argb = statisticsOverlay_.argb_pixels();
+      if (!argb.empty()) {
+        overlay.pixels = argb.data();
+        overlay.width = statisticsOverlay_.width();
+        overlay.height = statisticsOverlay_.height();
+        has_overlay = true;
+      } else {
+        // Try raw pixels for shared surfaces
+        const uint8_t *rawPixels = statisticsOverlay_.raw_argb_pixels();
+        if (rawPixels) {
+          overlay.pixels = rawPixels;
+          overlay.width = statisticsOverlay_.width();
+          overlay.height = statisticsOverlay_.height();
+          has_overlay = true;
+        }
+      }
+      
+      if (has_overlay) {
+        SDL_Rect destination = build_letterboxed_destination(screenWidth, screenHeight, renderFrame_.view().width, renderFrame_.view().height);
+        auto bounds = statisticsOverlay_.rectangle({destination.x, destination.y, destination.w, destination.h});
+        overlay.rect.x = bounds.x;
+        overlay.rect.y = bounds.y;
+        overlay.rect.width = bounds.width;
+        overlay.rect.height = bounds.height;
+      }
+    }
+
+    bool success = placeboPresenter_->present(avFrame, has_overlay ? &overlay : nullptr);
+    
+    if (success) {
+      overlayChanged_ = false;
+    }
+    
+    return success;
   }
 #endif
 
