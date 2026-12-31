@@ -122,7 +122,7 @@ sunshine_declare_source_package(sdl3_ttf
 # toml++
 # renovate: datasource=github-tags depName=marzer/tomlplusplus versioning=semver
 # extractVersion=^v(?<version>\d+\.\d+\.\d+)$
-set(TOMLPLUSPLUS_VERSION 3.5.1)
+set(TOMLPLUSPLUS_VERSION 3.5.3)
 sunshine_declare_source_package(tomlplusplus
         NAME tomlplusplus
         VERSION ${TOMLPLUSPLUS_VERSION}
