@@ -7,8 +7,8 @@
       "versioning": "semver"
     },
     "url": "https://github.com/marzer/tomlplusplus.git",
-    "tag": "v3.5.1",
-    "commit": "efd80e03356af65c7d4e61c56ffb326b34f8d0f4",
+    "tag": "v3.5.3",
+    "commit": "e2d7b8950b9dc68600c9b4ff6ed0496ffd4d6abc",
     "dest": "deps/tomlplusplus",
     "x-checker-data": {
       "type": "git",
