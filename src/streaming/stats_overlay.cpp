@@ -71,7 +71,7 @@ namespace streaming {
       "Decode: " + metric(s.interval.decodeTimeMs, " ms") + " | Decoder queue: " + metric(s.interval.queueTimeMs, " ms") + " | Present: " + metric(s.interval.presentationTimeMs, " ms"),
       "Frames dropped: network " + metric(s.interval.networkDropPercent, "%") + " | client " + metric(s.interval.clientDropPercent, "%"),
       "Video queue: " + (s.videoQueueDepth < 0 ? std::string("N/A") : std::to_string(s.videoQueueDepth) + " frames") + " | Audio queue: " + (s.audioQueueDurationMs < 0 ? std::string("N/A") : std::to_string(s.audioQueueDurationMs) + " ms"),
-      "Decoder: FFmpeg CPU / " + s.decoderFeatures + " | Presentation: " + s.presentationPath,
+      "Decoder: " + s.decoderFeatures + " | Presentation: " + s.presentationPath,
     };
   }
 

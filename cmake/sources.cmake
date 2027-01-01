@@ -22,6 +22,7 @@ set(SUNSHINE_TEST_EXCLUDED_SOURCES
         "${SUNSHINE_SOURCE_ROOT}/src/streaming/ffmpeg_stream_backend.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/streaming/ffmpeg_video_frame.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/streaming/ffmpeg_video_presenter.cpp"
+        "${SUNSHINE_SOURCE_ROOT}/src/streaming/placebo_presenter.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/startup/memory_stats.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/streaming/session.cpp"
         "${SUNSHINE_SOURCE_ROOT}/src/streaming/stream_controls.cpp"

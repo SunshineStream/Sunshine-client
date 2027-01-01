@@ -5968,7 +5968,12 @@ namespace {
     resources->ttfInitialized = true;
 
 #ifndef NXDK
+#ifdef SUNSHINE_PLACEBO
+    // Use software renderer to avoid conflicts with Vulkan/MoltenVK CAMetalLayer
+    resources->renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
+#else
     resources->renderer = SDL_CreateRenderer(window, nullptr);
+#endif
 #endif
     if (resources->renderer == nullptr) {
       resources->renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);

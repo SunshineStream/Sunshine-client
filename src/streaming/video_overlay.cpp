@@ -556,6 +556,19 @@ namespace streaming {
     return rgb_;
   }
 
+  const std::uint8_t *VideoOverlay::raw_argb_pixels() const {
+    if (sharedArgb_) {
+      return sharedArgb_.get();
+    }
+    if (!argb_.empty()) {
+      return argb_.data();
+    }
+    if (!rgb_.empty()) {
+      return rgb_.data();
+    }
+    return nullptr;
+  }
+
   bool VideoOverlay::copy_argb_region(const VideoRectangle &region, std::uint8_t *pixels, int pitch) const {
     if (!contains_region(region) || pixels == nullptr || pitch < region.width * 4) {
       return false;

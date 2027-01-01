@@ -143,3 +143,15 @@ CPMDeclarePackage(moonlight-common-c
         EXCLUDE_FROM_ALL YES
         OPTIONS "BUILD_SHARED_LIBS OFF"
 )
+
+# libplacebo for GPU-accelerated video presentation
+# renovate: datasource=github-tags depName=haasn/libplacebo versioning=semver
+# extractVersion=^v(?<version>\d+\.\d+\.\d+)$
+set(LIBPLACEBO_VERSION 7.387.0)
+sunshine_declare_source_package(libplacebo
+        NAME libplacebo
+        VERSION ${LIBPLACEBO_VERSION}
+        GIT_REPOSITORY https://github.com/haasn/libplacebo.git
+        GIT_TAG v${LIBPLACEBO_VERSION}
+        GIT_SUBMODULES ""
+)

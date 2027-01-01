@@ -31,7 +31,12 @@ namespace {
 #ifdef SUNSHINE_NATIVE_CLIENT
   constexpr std::array<int, 7> STREAM_FRAMERATE_OPTIONS {24, 30, 50, 60, 90, 100, 120};
   constexpr std::array<int, 20> STREAM_BITRATE_OPTIONS {1000, 2000, 3000, 5000, 8000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 50000, 60000, 70000, 80000, 90000, 100000, 120000, 150000};
-  constexpr std::array<app::VideoCodecSelection, 2> VIDEO_CODEC_OPTIONS {app::VideoCodecSelection::autoDetect, app::VideoCodecSelection::h264};
+  constexpr std::array<app::VideoCodecSelection, 4> VIDEO_CODEC_OPTIONS {
+    app::VideoCodecSelection::autoDetect,
+    app::VideoCodecSelection::h264,
+    app::VideoCodecSelection::hevc,
+    app::VideoCodecSelection::av1,
+  };
 #else
   constexpr std::array<int, 6> STREAM_FRAMERATE_OPTIONS {15, 20, 24, 25, 30, 60};
   constexpr std::array<int, 24> STREAM_BITRATE_OPTIONS {500, 750, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 13000, 14000, 15000, 16000, 17000, 18000, 19000, 20000};
@@ -192,6 +197,10 @@ namespace {
         return "Auto";
       case app::VideoCodecSelection::h264:
         return "H.264";
+      case app::VideoCodecSelection::hevc:
+        return "HEVC/H.265";
+      case app::VideoCodecSelection::av1:
+        return "AV1";
       case app::VideoCodecSelection::mpeg2:
         return "MPEG-2/H.262";
       case app::VideoCodecSelection::h263p:

@@ -84,12 +84,14 @@ namespace streaming {
    * @brief Accumulates the paths used over an entire stream, including recovered fallbacks.
    */
   struct VideoAccelerationReport {
-    std::uint64_t gpuFrames = 0;  ///< New frames submitted to the GPU overlay.
+    std::uint64_t gpuFrames = 0;  ///< New frames submitted to the GPU overlay or Vulkan swapchain.
     std::uint64_t softwareFrames = 0;  ///< New frames presented through software conversion.
     std::string fallbackReason;  ///< First fallback reason, retained after later successes.
     std::string cpuFeatures;  ///< CPU optimizations enabled in the linked FFmpeg build.
+    std::string hwDecoderName;  ///< Hardware decoder in use (e.g. "videotoolbox"), empty for software.
+    std::string gpuPresenterName;  ///< GPU presenter backend (e.g. "Vulkan (Metal zero-copy)"), empty if not used.
     bool threaded = false;  ///< FFmpeg has internal synchronization, independently of the decoder worker count.
-    bool gpuPresentationRequested = false;  ///< True when the stream was configured to try NV2A presentation.
+    bool gpuPresentationRequested = false;  ///< True when the stream was configured to try GPU presentation.
 
     /**
      * @brief Retain the first reason for using software presentation.

@@ -25,6 +25,10 @@
 struct SwsContext;
 #endif
 
+#ifdef SUNSHINE_PLACEBO
+  #include "src/streaming/placebo_presenter.h"
+#endif
+
 namespace streaming {
   /**
    * @brief Owns render-thread state for GPU, direct framebuffer, and SDL presentation.
@@ -128,6 +132,12 @@ namespace streaming {
     bool gpu_presentation_enabled() const;
 
     /**
+     * @brief Check if zero-copy hardware frame presentation is available.
+     * @return True if libplacebo can accept hardware frames directly.
+     */
+    bool supports_hardware_frames() const;
+
+    /**
      * @brief Acquire a new display frame, returning the previous reference to the mailbox.
      * @param queuedFrame Latest decoded frame, locked by the caller.
      */
@@ -141,13 +151,14 @@ namespace streaming {
 
     /**
      * @brief Present the current frame and clear the pending overlay update on success.
+     * @param window SDL window for GPU presentation paths.
      * @param renderer SDL renderer used for fallback.
      * @param screenWidth Current output width.
      * @param screenHeight Current output height.
      * @param newFrame True when the caller acquired a newly decoded frame.
      * @return True if the output is up to date.
      */
-    bool present(SDL_Renderer *renderer, int screenWidth, int screenHeight, bool newFrame);
+    bool present(SDL_Window *window, SDL_Renderer *renderer, int screenWidth, int screenHeight, bool newFrame);
 
     /** @brief Retire Xbox scanout when present and clear session-owned presentation resources. */
     void reset();
@@ -155,13 +166,14 @@ namespace streaming {
   private:
     /**
      * @brief Present a frame on the first available output path.
+     * @param window SDL window for GPU presentation paths.
      * @param renderer SDL video renderer.
      * @param screenWidth Output width.
      * @param screenHeight Output height.
      * @param newFrame True when the caller acquired a newly decoded frame.
      * @return True after successful presentation.
      */
-    bool render_video_frame(SDL_Renderer *renderer, int screenWidth, int screenHeight, bool newFrame);
+    bool render_video_frame(SDL_Window *window, SDL_Renderer *renderer, int screenWidth, int screenHeight, bool newFrame);
 
 #ifdef NXDK
     /**
@@ -199,6 +211,18 @@ namespace streaming {
      */
     bool render_sdl_video_frame(SDL_Renderer *renderer, const SDL_Rect &destination, bool textureNeedsUpload);
 
+#ifdef SUNSHINE_PLACEBO
+    /**
+     * @brief Present video through libplacebo/Vulkan for low-latency GPU rendering.
+     * @param window SDL window for Vulkan surface creation.
+     * @param screenWidth Output width.
+     * @param screenHeight Output height.
+     * @param newFrame True when a new decoded frame was acquired.
+     * @return True if libplacebo presentation succeeded.
+     */
+    bool render_placebo_video_frame(SDL_Window *window, int screenWidth, int screenHeight, bool newFrame);
+#endif
+
     /**
      * @brief Draw the cached panel when the SDL presentation fallback is used.
      * @param renderer SDL video renderer.
@@ -232,5 +256,9 @@ namespace streaming {
     bool statisticsTextureChanged_ = false;  ///< SDL texture requires the current bitmap.
     VideoRectangle statisticsTextureDamage_ {};  ///< Pending SDL texture upload.
     bool gpuPresentationEnabled_ = false;  ///< GPU preference for the session.
+#ifdef SUNSHINE_PLACEBO
+    std::unique_ptr<PlaceboPresenter> placeboPresenter_;  ///< Vulkan/libplacebo GPU presenter.
+    bool placeboFailed_ = false;  ///< Avoid retrying after initialization failure.
+#endif
   };
 }  // namespace streaming
