@@ -176,11 +176,22 @@ namespace {
   }
 
   /**
+   * @brief Identify a Steam Controller (2nd generation) exposed with its native controls by SDL.
+   * @param pad Open gamepad.
+   * @return True when the Triton HIDAPI layout with two touchpads is available.
+   */
+  bool uses_steam_hidapi(SDL_Gamepad *pad) {
+    return SDL_GetNumGamepadTouchpads(pad) == 2 &&
+           input::gamepad_glyphs(SDL_GetGamepadID(pad)) == input::GamepadGlyphs::steam_controller_2;
+  }
+
+  /**
    * @brief Report the buttons and feedback available on a mapped SDL gamepad.
    * @param packet Arrival packet with the stable slot and active mask.
    * @param pad Local gamepad assigned to the slot.
+   * @param steamHidapi Whether the local gamepad exposes the Triton HIDAPI layout.
    */
-  void send_gamepad_arrival(const input::StreamPacket &packet, SDL_Gamepad *pad) {
+  void send_gamepad_arrival(const input::StreamPacket &packet, SDL_Gamepad *pad, bool steamHidapi) {
     std::uint32_t buttons = 0;
     for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
       if (SDL_GamepadHasButton(pad, static_cast<SDL_GamepadButton>(button))) {
@@ -189,6 +200,14 @@ namespace {
     }
     const auto properties = SDL_GetGamepadProperties(pad);
     const auto touchpads = SDL_GetNumGamepadTouchpads(pad);
+    if (steamHidapi) {
+      const int buttonCount = SDL_GetNumJoystickButtons(SDL_GetGamepadJoystick(pad));
+      for (const auto &[button, flag] : input::STEAM_EXTENDED_BUTTONS) {
+        if (button < buttonCount) {
+          buttons |= flag;
+        }
+      }
+    }
     const auto capabilities = LI_CCAP_ANALOG_TRIGGERS |
                               (SDL_GetBooleanProperty(properties, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false) ? LI_CCAP_RUMBLE : 0) |
                               (SDL_GetBooleanProperty(properties, SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false) ? LI_CCAP_TRIGGER_RUMBLE : 0) |
@@ -196,6 +215,7 @@ namespace {
                               (SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) ? LI_CCAP_ACCEL : 0) |
                               (SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) ? LI_CCAP_GYRO : 0) |
                               (touchpads > 0 ? LI_CCAP_TOUCHPAD : 0) | (touchpads > 1 ? LI_CCAP_DUAL_TOUCHPAD : 0) |
+                              (steamHidapi ? LI_CCAP_HAPTICS : 0) |
                               LI_CCAP_BATTERY_STATE;
     const auto *name = SDL_GetGamepadName(pad);
     logging::info("input", "Reporting gamepad slot " + std::to_string(packet.slot) + ": SDL instance " + std::to_string(SDL_GetGamepadID(pad)) + " (" + (name != nullptr ? name : "Unknown controller") + ")");
@@ -230,9 +250,10 @@ namespace {
    * @brief Read an SDL gamepad with saturated Y inversion and raw shortcut bindings.
    * @param handle SDL gamepad reference.
    * @param shortcuts Raw shortcut buttons to sample across UI handoffs.
+   * @param steamHidapi Whether the joystick exposes the extended Triton buttons.
    * @return Complete host-oriented controller sample.
    */
-  input::ControllerState sample_controller(SDL_Gamepad *handle, const std::vector<std::pair<int, int>> &shortcuts) {
+  input::ControllerState sample_controller(SDL_Gamepad *handle, const std::vector<std::pair<int, int>> &shortcuts, bool steamHidapi) {
     input::ControllerState state;
     for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
       if (SDL_GetGamepadButton(handle, static_cast<SDL_GamepadButton>(button))) {
@@ -245,6 +266,14 @@ namespace {
         state.buttonFlags |= flags;
       }
     }
+    if (steamHidapi) {
+      const int buttonCount = SDL_GetNumJoystickButtons(joystick);
+      for (const auto &[button, flag] : input::STEAM_EXTENDED_BUTTONS) {
+        if (button < buttonCount && SDL_GetJoystickButton(joystick, button)) {
+          state.buttonFlags |= flag;
+        }
+      }
+    }
     state.leftTrigger = std::clamp(static_cast<int>(SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_LEFT_TRIGGER)), 0, 32767) * 255 / 32767;
     state.rightTrigger = std::clamp(static_cast<int>(SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)), 0, 32767) * 255 / 32767;
     state.leftStickX = SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_LEFTX);
@@ -252,6 +281,36 @@ namespace {
     state.rightStickX = SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_RIGHTX);
     state.rightStickY = input::invert_stick_axis(SDL_GetGamepadAxis(handle, SDL_GAMEPAD_AXIS_RIGHTY));
     return state;
+  }
+
+  /**
+   * @brief Clear host feedback before closing a gamepad or handing it back to the shell.
+   * @param pad Open gamepad.
+   * @param steamHidapi Whether the gamepad accepts addressable haptics.
+   */
+  void stop_gamepad_feedback(SDL_Gamepad *pad, bool steamHidapi) {
+    SDL_RumbleGamepad(pad, 0, 0, 0);
+    SDL_RumbleGamepadTriggers(pad, 0, 0, 0);
+    if (steamHidapi) {
+      const auto off = input::steam_haptic_report({.target = LI_HAPTIC_TARGET_BOTH, .kind = LI_HAPTIC_EFFECT_OFF});
+      SDL_SendGamepadEffect(pad, off.bytes.data(), off.size);
+    }
+  }
+
+  /**
+   * @brief Apply pending reports to still-connected devices on the SDL event thread.
+   * @param haptics Session queue receiving feedback from the host.
+   * @param router Current assignments of devices to stream slots.
+   */
+  void play_controller_haptics(input::SteamHapticQueue &haptics, const input::StreamInput &router) {
+    for (const auto &effect : haptics.take()) {
+      if (router.slot_device(effect.slot) != effect.device) {
+        continue;
+      }
+      if (auto *pad = SDL_GetGamepadFromID(effect.device); pad != nullptr && SDL_GamepadConnected(pad) && !SDL_SendGamepadEffect(pad, effect.report.bytes.data(), effect.report.size)) {
+        logging::debug("input", "Steam Controller haptic effect failed: " + std::string(SDL_GetError()));
+      }
+    }
   }
 
   /**
@@ -387,23 +446,33 @@ namespace streaming {
     }
   }
 
-  StreamControls::StreamControls():
+  StreamControls::StreamControls(input::SteamHapticQueue &haptics):
+      haptics_(haptics),
       router_([this](const input::StreamPacket &packet) {
-        if (packet.type == input::StreamPacketType::arrival) {
-          if (SDL_Gamepad *pad = SDL_GetGamepadFromID(router_.slot_device(packet.slot)); pad != nullptr) {
-            send_gamepad_arrival(packet, pad);
-            return;
-          }
-        }
-        auto outgoing = packet;
-        if (packet.type == input::StreamPacketType::controller && packet.slot >= 0 && packet.slot < router_.controller_limit()) {
-          latestHostController_[packet.slot] = packet.controller;
-          if (packet.slot == pulseSlot_) {
-            outgoing.controller.buttonFlags |= pulseButtons_;
-          }
-        }
-        send_packet(outgoing);
+        events_.send_input(packet);
       }) {
+  }
+
+  void StreamControls::EventHandler::send_input(const input::StreamPacket &packet) const {
+    if (packet.type == input::StreamPacketType::arrival) {
+      if (SDL_Gamepad *pad = SDL_GetGamepadFromID(controls_.router_.slot_device(packet.slot)); pad != nullptr) {
+        const bool steamHidapi = uses_steam_hidapi(pad);
+        controls_.haptics_.bind(packet.slot, steamHidapi ? SDL_GetGamepadID(pad) : 0);
+        send_gamepad_arrival(packet, pad, steamHidapi);
+        return;
+      }
+    }
+    auto outgoing = packet;
+    if (packet.type == input::StreamPacketType::controller && packet.slot >= 0 && packet.slot < controls_.router_.controller_limit()) {
+      if (controls_.router_.slot_device(packet.slot) < 0) {
+        controls_.haptics_.bind(packet.slot, 0);
+      }
+      controls_.latestHostController_[packet.slot] = packet.controller;
+      if (packet.slot == controls_.pulseSlot_) {
+        outgoing.controller.buttonFlags |= controls_.pulseButtons_;
+      }
+    }
+    send_packet(outgoing);
   }
 
   int StreamControls::gamepad_slot(SDL_JoystickID device) const {
@@ -513,6 +582,7 @@ namespace streaming {
       if (accepts_gamepad(SDL_GetGamepadID(controller))) {
         devices_[0].handle = controller;
         devices_[0].shortcuts = shortcut_bindings(controller);
+        devices_[0].steamHidapi = uses_steam_hidapi(controller);
       } else {
         SDL_CloseGamepad(controller);
       }
@@ -552,10 +622,10 @@ namespace streaming {
   void StreamControls::close() {
     panel_.clear();
     panel_.icons.clear();
+    haptics_.clear();
     for (auto &device : devices_) {
       if (device.handle != nullptr) {
-        SDL_RumbleGamepad(device.handle, 0, 0, 0);
-        SDL_RumbleGamepadTriggers(device.handle, 0, 0, 0);
+        stop_gamepad_feedback(device.handle, device.steamHidapi);
         SDL_SetGamepadSensorEnabled(device.handle, SDL_SENSOR_ACCEL, false);
         SDL_SetGamepadSensorEnabled(device.handle, SDL_SENSOR_GYRO, false);
         SDL_CloseGamepad(device.handle);
@@ -605,6 +675,7 @@ namespace streaming {
         device.handle = SDL_OpenGamepad(instance);
         if (device.handle != nullptr) {
           device.shortcuts = shortcut_bindings(device.handle);
+          device.steamHidapi = uses_steam_hidapi(device.handle);
           logging::info("input", "Opened stream gamepad " + std::to_string(instance));
         }
         return;
@@ -616,7 +687,7 @@ namespace streaming {
     bool chord = false;
     for (auto &device : devices_) {
       const bool present = device.handle != nullptr && SDL_GamepadConnected(device.handle);
-      device.sample = present ? sample_controller(device.handle, device.shortcuts) : input::ControllerState {};
+      device.sample = present ? sample_controller(device.handle, device.shortcuts, device.steamHidapi) : input::ControllerState {};
       chord = input::is_stream_exit_requested(device.sample.buttonFlags, present) || chord;
     }
     return chord;
@@ -627,14 +698,13 @@ namespace streaming {
     // The shell retains the SDL handle, so closing the stream cannot clear feedback for it.
     for (auto &device : devices_) {
       if (device.handle != nullptr) {
-        SDL_RumbleGamepad(device.handle, 0, 0, 0);
-        SDL_RumbleGamepadTriggers(device.handle, 0, 0, 0);
+        stop_gamepad_feedback(device.handle, device.steamHidapi);
         SDL_SetGamepadSensorEnabled(device.handle, SDL_SENSOR_ACCEL, false);
         SDL_SetGamepadSensorEnabled(device.handle, SDL_SENSOR_GYRO, false);
       }
     }
     for (auto &device : devices_) {
-      if (device.handle != nullptr && (device.sample.buttonFlags != 0 || device.sample.leftTrigger != 0 || device.sample.rightTrigger != 0)) {
+      if (device.handle != nullptr && ((device.sample.buttonFlags & ~input::STEAM_CAPACITIVE_BUTTONS) != 0 || device.sample.leftTrigger != 0 || device.sample.rightTrigger != 0)) {
         return std::exchange(device.handle, nullptr);
       }
     }
@@ -920,7 +990,7 @@ namespace streaming {
     }
   }
 
-  void StreamControls::EventHandler::joystick_button(const SDL_JoyButtonEvent &button) const {
+  void StreamControls::EventHandler::joystick_button(const SDL_JoyButtonEvent &button, bool active) const {
     for (auto &device : controls_.devices_) {
       if (device.handle == nullptr || SDL_GetGamepadID(device.handle) != button.which) {
         continue;
@@ -937,6 +1007,17 @@ namespace streaming {
           open_menu(button.which);
         }
         device.chordDown = down;
+      }
+      if (const int steamFlag = device.steamHidapi ? input::steam_extended_button_flag(button.button) : 0; steamFlag != 0) {
+        if (button.down) {
+          device.sample.buttonFlags |= steamFlag;
+        } else {
+          device.sample.buttonFlags &= ~steamFlag;
+        }
+        if (active) {
+          controls_.router_.connect(button.which);
+          controls_.router_.controller(button.which, device.sample);
+        }
       }
     }
   }
@@ -1220,7 +1301,7 @@ namespace streaming {
         break;
       case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
       case SDL_EVENT_JOYSTICK_BUTTON_UP:
-        joystick_button(event.jbutton);
+        joystick_button(event.jbutton, active);
         break;
       case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
       case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -1315,7 +1396,7 @@ namespace streaming {
       return;
     }
     const auto &sample = device.sample;
-    if (sample.buttonFlags == 0 && sample.leftTrigger == 0 && sample.rightTrigger == 0) {
+    if ((sample.buttonFlags & ~input::STEAM_CAPACITIVE_BUTTONS) == 0 && sample.leftTrigger == 0 && sample.rightTrigger == 0) {
       controls_.navigation_.armed = true;
     }
     if (!controls_.navigation_.armed) {
@@ -1395,6 +1476,7 @@ namespace streaming {
       router_.set_captured(true);
       return true;
     }
+    play_controller_haptics(haptics_, router_);
     poll();
     const Uint32 now = SDL_GetTicks();
     screenshotChanged = screenshotNotification_.tick(now) || screenshotChanged;
