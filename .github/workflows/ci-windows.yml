@@ -41,7 +41,10 @@ jobs:
             runner: windows-latest
             msystem: UCRT64
             packages: mingw-w64-ucrt-x86_64
-            runtime: mingw-w64-ucrt-x86_64-gcc
+            # The prebuilt FFmpeg links libatomic, which MSYS2 packages separately from GCC.
+            runtime: >-
+              mingw-w64-ucrt-x86_64-gcc
+              mingw-w64-ucrt-x86_64-libatomic
           - arch: ARM64
             runner: windows-11-arm
             msystem: CLANGARM64
